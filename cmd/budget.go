@@ -98,7 +98,7 @@ func printBudget(w io.Writer, s budget.Status, loc *time.Location) {
 	if s.PartialRecords > 0 {
 		fmt.Fprintf(w, "partial: %d record(s) in this month come from pre-ADR-0057 transcripts — used figures are a lower bound\n", s.PartialRecords)
 	}
-	printExcluded(w, s.Excluded, aggregate.ScopeVertex)
+	printExcluded(w, s.Excluded, aggregate.ScopeVertex, false) // budget has no --backend-kind
 	fmt.Fprintln(w, "\nResets on the 1st at 00:00 in the zone shown. "+notionalNote)
 }
 

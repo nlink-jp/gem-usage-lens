@@ -47,12 +47,6 @@ type Store interface {
 	IngestState(path string) (offset int64, ok bool, ps collect.ParseState, err error)
 	SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error
 
-	// CountGemAgentRowsBySession counts the rows stored as gem-agent's whose
-	// session ID is one of ids — nagent's transcript names. Session IDs are
-	// UUIDs, so a match means nagent records were ingested as gem-agent's by
-	// a build that read one root at a time (ADR-0002 decision 3, as revised).
-	CountGemAgentRowsBySession(ids []string) (int, error)
-
 	Close() error
 }
 
@@ -470,10 +464,14 @@ func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps 
 	return err
 }
 
-// CountGemAgentRowsBySessionReadOnly is CountGemAgentRowsBySession for a
-// diagnosis: it opens the store at path read-only, so asking neither migrates
-// nor writes the user's DB (design §5 item 3). A store from before ADR-0002 has
-// no runtime column; every row in it is gem-agent's.
+// CountGemAgentRowsBySessionReadOnly counts the rows stored as gem-agent's
+// whose session ID is one of ids — nagent's transcript names. Session IDs are
+// UUIDs, so a match means nagent records were ingested as gem-agent's by a
+// build that read one root at a time (ADR-0002 decision 3, as revised).
+//
+// It is a diagnosis, so it neither migrates nor writes the user's store
+// (design §5 item 3): the store is opened read-only, and a store from before
+// ADR-0002, which has no runtime column, counts every row as gem-agent's.
 func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -481,8 +479,7 @@ func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) 
 	if _, err := os.Stat(path); err != nil {
 		return 0, err
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", readOnlyURI(path))
 	if err != nil {
 		return 0, err
 	}
@@ -498,12 +495,21 @@ func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) 
 	return countBySession(db, cond, ids)
 }
 
+// readOnlyURI opens path without writing anything beside it. A read-only
+// connection to a WAL database still creates the -shm and -wal files when they
+// are absent, so with no -wal — no writer, nothing uncheckpointed to miss —
+// the file is opened immutable, which needs neither. With a -wal present the
+// sidecars already exist and mode=ro creates nothing new.
+func readOnlyURI(path string) string {
+	q := "mode=ro"
+	if _, err := os.Stat(path + "-wal"); err != nil {
+		q += "&immutable=1"
+	}
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: q}).String()
+}
+
 // sessionChunk keeps an IN list under SQLite's limit on bound variables.
 const sessionChunk = 500
-
-func (s *sqliteStore) CountGemAgentRowsBySession(ids []string) (int, error) {
-	return countBySession(s.db, "COALESCE(runtime, 'gem-agent') = 'gem-agent'", ids)
-}
 
 func countBySession(db *sql.DB, cond string, ids []string) (int, error) {
 	total := 0

@@ -155,7 +155,8 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   out is always shown (design §5): `excluded` in the summary, `budget --json`
   and each `--compare` period, a line under tables, a suffix on `watch` lines.
 - **`doctor` never writes the store.** It counts mis-ingested rows through
-  `store.CountGemAgentRowsBySessionReadOnly` (`mode=ro`, no migration), and
+  `store.CountGemAgentRowsBySessionReadOnly` (`mode=ro`, plus `immutable=1`
+  when there is no `-wal`, so no `-shm`/`-wal` is left behind; no migration), and
   says when it could not read the store rather than reporting none.
 - **nagent's region is main's only.** The header's `location` is the main
   profile's and is not rewritten on resume, so `ResolveLocation` uses it only

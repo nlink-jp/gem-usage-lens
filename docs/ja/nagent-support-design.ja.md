@@ -152,12 +152,20 @@ ADR-0002 の各決定は、次の部品に当たる。
   `SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error`
   にする。NULL は `Known: false`（§2.2 の走査の合図）として返し、`Known: false` は
   NULL として書く。
-- **取り込み違いの検出**（決定 3、2026-11-30 の改訂）：
-  `Store.CountGemAgentRowsBySession(ids []string) (int, error)` を足す。
-  `COALESCE(runtime,'gem-agent') = 'gem-agent'` かつ `session_id IN (ids)` の行を
-  数える。`ids` は、`doctor` が nagent の場所の `Discover` で得たファイルの
-  `SessionID` である。1 件以上なら知らせる。`ids` が多いときは、SQLite の変数の
-  上限に掛からないよう 500 件ずつに分けて数える。
+- **取り込み違いの検出**（決定 3、2026-11-30 の改訂。§5 の 3）：
+  `store.CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error)`
+  を足す。`Store` のメソッドではなく、store のファイルを読み取り専用で開く関数に
+  する。
+  - `COALESCE(runtime,'gem-agent') = 'gem-agent'` かつ `session_id IN (ids)` の行を
+    数える。`runtime` の列が無い（この版より前の形の）store では、全行を gem-agent の
+    ものとして数える。移行はしない。
+  - `ids` は、`doctor` が nagent の場所の `Discover` で得たファイルの `SessionID`
+    である。1 件以上なら知らせる。`ids` が多いときは、SQLite の変数の上限に掛から
+    ないよう 500 件ずつに分けて数える。
+  - 読み取り専用でも、WAL の DB を開くと SQLite は `-shm`・`-wal` を作る。そのため、
+    `-wal` が無いとき（書いている人がおらず、取りこぼす未反映の分も無いとき）は
+    `immutable=1` で開き、何も作らない。`-wal` があるときは付随のファイルが既に
+    あるので、`mode=ro` で開いて何も新しく作らない。
 - **変えないこと**：前からある行の鍵・`cost_usd`・`location`。`Upsert` は今と同じく
   `DO NOTHING` で、行を消さない。
 

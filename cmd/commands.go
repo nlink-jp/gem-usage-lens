@@ -475,7 +475,7 @@ func runReport(args []string) error {
 		return printJSON(rows)
 	}
 	printReport(os.Stdout, rows, false, scope != aggregate.ScopeVertex)
-	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope)
+	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope, true)
 	return nil
 }
 
@@ -483,7 +483,8 @@ func runReport(args []string) error {
 // (ADR-0002 decision 5): nothing is dropped silently. In the Vertex scope what
 // was left out is outside the Vertex cost; in another scope it may be the
 // Vertex calls themselves, so the line says only that the scope left it out.
-func printExcluded(w io.Writer, ex map[string]aggregate.KindCount, scope aggregate.Scope) {
+// flagHint points at --backend-kind, for the commands that have it.
+func printExcluded(w io.Writer, ex map[string]aggregate.KindCount, scope aggregate.Scope, flagHint bool) {
 	if len(ex) == 0 {
 		return
 	}
@@ -496,7 +497,10 @@ func printExcluded(w io.Writer, ex map[string]aggregate.KindCount, scope aggrega
 	for i, k := range kinds {
 		parts[i] = fmt.Sprintf("%s %d call(s), %d tokens", k, ex[k].Records, ex[k].Tokens)
 	}
-	why := "not in the Vertex cost (see --backend-kind)"
+	why := "not in the Vertex cost"
+	if flagHint {
+		why += " (see --backend-kind)"
+	}
 	if scope != aggregate.ScopeVertex {
 		why = "outside --backend-kind " + string(scope)
 	}
@@ -562,7 +566,7 @@ func printSummary(w io.Writer, s aggregate.Summary, scope aggregate.Scope) {
 	if s.LocationAssumedRecords > 0 {
 		fmt.Fprintf(w, "region:  %d Vertex call(s) priced as global — the transcript did not say their region\n", s.LocationAssumedRecords)
 	}
-	printExcluded(w, s.Excluded, scope)
+	printExcluded(w, s.Excluded, scope, true)
 	fmt.Fprintln(w, "\n"+notionalNote)
 }
 
@@ -644,7 +648,7 @@ func printComparison(w io.Writer, cmp comparison, scope aggregate.Scope) {
 	}{{"current", c.Excluded}, {"previous", p.Excluded}} {
 		if len(period.ex) > 0 {
 			fmt.Fprintf(w, "%s period ", period.name)
-			printExcluded(w, period.ex, scope)
+			printExcluded(w, period.ex, scope, true)
 		}
 	}
 	fmt.Fprintln(w, "\ncurrent vs. the preceding equal-length period. "+notionalNote)
@@ -789,7 +793,7 @@ func runSessions(args []string) error {
 		return printJSON(rows)
 	}
 	printReport(os.Stdout, rows, true, scope != aggregate.ScopeVertex)
-	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope)
+	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope, true)
 	return nil
 }
 

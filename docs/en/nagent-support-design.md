@@ -156,12 +156,20 @@ Pure functions in `core/model`. Their inputs are the record, the header,
   error)` and `SetIngestState(path string, size, mtime, offset int64, ps
   collect.ParseState) error`. NULL is returned as `Known: false` (the signal for
   the scan in §2.2), and `Known: false` is written as NULL.
-- **Detecting mis-ingested records** (decision 3, as revised 2026-11-30): add
-  `Store.CountGemAgentRowsBySession(ids []string) (int, error)`. It counts the rows
-  with `COALESCE(runtime,'gem-agent') = 'gem-agent'` and `session_id IN (ids)`.
-  `ids` are the `SessionID`s of the files `doctor` finds with `Discover` under the
-  nagent root. One or more is reported. A long `ids` is counted in chunks of 500,
-  to stay under SQLite's limit on bound variables.
+- **Detecting mis-ingested records** (decision 3 as revised 2026-11-30; §5 item
+  3): add `store.CountGemAgentRowsBySessionReadOnly(path string, ids []string)
+  (int, error)` — not a `Store` method but a function that opens the store file
+  read-only.
+  - It counts the rows with `COALESCE(runtime,'gem-agent') = 'gem-agent'` and
+    `session_id IN (ids)`. In a store of the shape before this version (no
+    `runtime` column) every row counts as gem-agent's. It never migrates.
+  - `ids` are the `SessionID`s of the files `doctor` finds with `Discover` under
+    the nagent root. One or more is reported. A long `ids` is counted in chunks of
+    500, to stay under SQLite's limit on bound variables.
+  - Even read-only, SQLite creates `-shm` and `-wal` when it opens a WAL
+    database. So with no `-wal` (no writer, nothing uncheckpointed to miss) the
+    file is opened `immutable=1`, creating nothing; with a `-wal` the sidecars
+    already exist and `mode=ro` creates nothing new.
 - **Unchanged**: existing rows' keys, `cost_usd` and `location`. `Upsert` stays
   `DO NOTHING` and never deletes a row.
 

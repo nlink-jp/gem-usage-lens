@@ -236,8 +236,11 @@ func TestBudgetShowsWhatItLeftOut(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err = capture(t, func() error { return runBudget(nil) })
-	if err != nil || !strings.Contains(out, "excluded: openai 1 call(s), 500 tokens — not in the Vertex cost") {
+	if err != nil || !strings.Contains(out, "excluded: openai 1 call(s), 500 tokens — not in the Vertex cost\n") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out, "--backend-kind") {
+		t.Fatalf("budget has no --backend-kind to point at:\n%s", out)
 	}
 }
 

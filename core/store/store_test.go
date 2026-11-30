@@ -301,7 +301,7 @@ func TestNewColumnsRoundTrip(t *testing.T) {
 }
 
 func TestCountGemAgentRowsBySession(t *testing.T) {
-	st, _ := openTemp(t)
+	st, p := openTemp(t)
 	mk := func(key, session, runtime string) model.PricedRecord {
 		r := priced(key, time.Unix(1764400000, 0), model.SourceMain, model.Usage{Prompt: 1, Total: 1}, 0, false)
 		r.SessionID, r.Runtime = session, runtime
@@ -316,10 +316,11 @@ func TestCountGemAgentRowsBySession(t *testing.T) {
 	if _, err := st.Upsert(recs); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := st.CountGemAgentRowsBySession([]string{"u1", "u2"}); err != nil || n != 2 {
+	st.Close()
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1", "u2"}); err != nil || n != 2 {
 		t.Fatalf("only gem-agent rows with a nagent session id count: %d %v", n, err)
 	}
-	if n, _ := st.CountGemAgentRowsBySession(nil); n != 0 {
+	if n, _ := CountGemAgentRowsBySessionReadOnly(p, nil); n != 0 {
 		t.Fatalf("no ids: %d", n)
 	}
 	// More ids than one IN list may carry.
@@ -328,7 +329,7 @@ func TestCountGemAgentRowsBySession(t *testing.T) {
 		ids[i] = "none"
 	}
 	ids[1200] = "u1"
-	if n, err := st.CountGemAgentRowsBySession(ids); err != nil || n != 2 {
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, ids); err != nil || n != 2 {
 		t.Fatalf("chunked: %d %v", n, err)
 	}
 }
@@ -358,8 +359,8 @@ func TestCountGemAgentRowsBySessionSeesPreMigrationRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	if n, err := st.CountGemAgentRowsBySession([]string{"u1"}); err != nil || n != 2 {
+	st.Close()
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1"}); err != nil || n != 2 {
 		t.Fatalf("pre-migration rows (runtime NULL) are gem-agent's: %d %v", n, err)
 	}
 }
@@ -421,5 +422,46 @@ func TestCountGemAgentRowsBySessionReadOnly(t *testing.T) {
 	}
 	if _, err := CountGemAgentRowsBySessionReadOnly(filepath.Join(dir, "absent.db"), []string{"u1"}); err == nil {
 		t.Fatal("an absent store is an error to report, not zero")
+	}
+}
+
+// A read-only connection to a WAL database would create -shm and -wal beside
+// it; doctor must not leave files behind in the user's data dir. With a
+// writer holding the database open, the uncheckpointed rows are still seen.
+func TestReadOnlyCountLeavesNoSidecars(t *testing.T) {
+	st, p := openTemp(t)
+	r := priced("projects/x/u1.jsonl@1", time.Unix(1, 0), model.SourceMain, model.Usage{Prompt: 1, Total: 1}, 0, false)
+	r.SessionID = "u1"
+	if _, err := st.Upsert([]model.PricedRecord{r}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, side := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(p + side); err == nil {
+			t.Fatalf("precondition: %s should be gone after Close", side)
+		}
+	}
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1"}); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	for _, side := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(p + side); err == nil {
+			t.Fatalf("asking created %s", side)
+		}
+	}
+
+	// A live writer: its -wal exists and holds a row not yet checkpointed.
+	w, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r2 := r
+	r2.Key = "projects/x/u1.jsonl@2"
+	if _, err := w.Upsert([]model.PricedRecord{r2}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1"}); err != nil || n != 2 {
+		t.Fatalf("with a writer open the WAL's rows count too: %d %v", n, err)
 	}
 }
