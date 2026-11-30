@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 
+	"github.com/nlink-jp/gem-usage-lens/core/collect"
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 )
 
@@ -37,9 +39,18 @@ type Store interface {
 	Reprice(price func(model.UsageRecord) model.Cost, dryRun bool) (RepriceResult, error)
 
 	// IngestState / SetIngestState track how far each source file has been
-	// read, so ingest only consumes bytes appended since last time.
-	IngestState(path string) (offset int64, ok bool, err error)
-	SetIngestState(path string, size, mtime, offset int64) error
+	// read, so ingest only consumes bytes appended since last time, and the
+	// parse state that must outlive a pass (the first resume's offset;
+	// ADR-0002 design §2.4). A state stored before that column existed reads
+	// as Known false.
+	IngestState(path string) (offset int64, ok bool, ps collect.ParseState, err error)
+	SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error
+
+	// CountGemAgentRowsBySession counts the rows stored as gem-agent's whose
+	// session ID is one of ids — nagent's transcript names. Session IDs are
+	// UUIDs, so a match means nagent records were ingested as gem-agent's by
+	// a build that read one root at a time (ADR-0002 decision 3, as revised).
+	CountGemAgentRowsBySession(ids []string) (int, error)
 
 	Close() error
 }
@@ -142,26 +153,57 @@ func Open(path string) (Store, error) {
 	return &sqliteStore{db: db}, nil
 }
 
-// addedColumns are columns introduced after the first release. `CREATE TABLE
-// IF NOT EXISTS` leaves an existing table untouched, so a new column must
-// also be listed here (idempotent `ALTER TABLE`, run on every Open). Reads of
-// a migrated column need COALESCE, since old rows are NULL. A migration cannot
-// backfill from the transcripts: ingest is incremental and the bytes are
-// already consumed. Empty in v0.1; the mechanism is here so the first schema
-// change does not have to invent it.
-var addedColumns = []struct{ name, decl string }{
+// addedColumns are columns introduced after the first release, per table.
+// `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a new
+// column must also be listed here (idempotent `ALTER TABLE`, run on every
+// Open). Reads of a migrated column need COALESCE, since old rows are NULL. A
+// migration cannot backfill from the transcripts: ingest is incremental and
+// the bytes are already consumed.
+var addedColumns = []struct{ table, name, decl string }{
 	// v0.1.1: tool-use prompt tokens (the API bucket gem-agent does not write;
 	// derived from the checksum remainder). Old rows read as NULL → 0 and are
 	// re-derived on read, so `reprice` prices them without a rebuild.
-	{"tool_prompt_tokens", "INTEGER"},
+	{"usage_records", "tool_prompt_tokens", "INTEGER"},
+	// ADR-0002: which runtime and profile a call ran on, the kind as resolved
+	// at ingest, and whether its region was assumed. Old rows are gem-agent's
+	// and read as gem-agent / "" / vertex / 0.
+	{"usage_records", "runtime", "TEXT"},
+	{"usage_records", "backend", "TEXT"},
+	{"usage_records", "backend_kind", "TEXT"},
+	{"usage_records", "location_assumed", "INTEGER"},
+	// ADR-0002 design §2.2: the first resume's offset; NULL = not known yet.
+	{"ingest_state", "first_resumed", "INTEGER"},
 }
 
 func migrate(db *sql.DB) error {
-	rows, err := db.Query("PRAGMA table_info(usage_records)")
-	if err != nil {
-		return err
+	existing := map[string]map[string]bool{}
+	for _, c := range addedColumns {
+		cols, ok := existing[c.table]
+		if !ok {
+			var err error
+			if cols, err = tableColumns(db, c.table); err != nil {
+				return err
+			}
+			existing[c.table] = cols
+		}
+		if cols[c.name] {
+			continue
+		}
+		if _, err := db.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.name + " " + c.decl); err != nil {
+			return fmt.Errorf("add column %s.%s: %w", c.table, c.name, err)
+		}
+		cols[c.name] = true
 	}
-	existing := map[string]bool{}
+	return nil
+}
+
+func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
 	for rows.Next() {
 		var (
 			cid         int
@@ -170,31 +212,19 @@ func migrate(db *sql.DB) error {
 			dflt        sql.NullString
 		)
 		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-			rows.Close()
-			return err
+			return nil, err
 		}
-		existing[name] = true
+		cols[name] = true
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, c := range addedColumns {
-		if existing[c.name] {
-			continue
-		}
-		if _, err := db.Exec("ALTER TABLE usage_records ADD COLUMN " + c.name + " " + c.decl); err != nil {
-			return fmt.Errorf("add column %s: %w", c.name, err)
-		}
-	}
-	return nil
+	return cols, rows.Err()
 }
 
 const upsertSQL = `INSERT INTO usage_records
  (record_key, ts, host, session_id, project, model, source, location,
   prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, tool_prompt_tokens,
-  checksum_ok, partial, cost_usd, ingested_at)
- VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  checksum_ok, partial, cost_usd, ingested_at,
+  runtime, backend, backend_kind, location_assumed)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(record_key) DO NOTHING`
 
 func (s *sqliteStore) Upsert(recs []model.PricedRecord) (int, error) {
@@ -227,6 +257,7 @@ func (s *sqliteStore) Upsert(recs []model.PricedRecord) (int, error) {
 			r.Key, tsUnix, r.Host, r.SessionID, r.Project, r.Model, string(r.Source), r.Location,
 			r.Usage.Prompt, r.Usage.Output, r.Usage.Thoughts, r.Usage.Cached, r.Usage.Total, r.Usage.ToolPrompt,
 			boolInt(r.Usage.ChecksumOK()), boolInt(r.Partial), r.Cost.ListPriceUSD, now,
+			runtimeOrDefault(r.Runtime), r.Backend, kindOrDefault(r.BackendKind), boolInt(r.LocationAssumed),
 		)
 		if err != nil {
 			tx.Rollback()
@@ -242,6 +273,22 @@ func (s *sqliteStore) Upsert(recs []model.PricedRecord) (int, error) {
 	return inserted, nil
 }
 
+// runtimeOrDefault and kindOrDefault store what an unset field means — the
+// same values the COALESCE in the reads gives a row written before ADR-0002.
+func runtimeOrDefault(r string) string {
+	if r == "" {
+		return model.RuntimeGemAgent
+	}
+	return r
+}
+
+func kindOrDefault(k string) string {
+	if k == "" {
+		return model.KindVertex
+	}
+	return k
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1
@@ -250,7 +297,8 @@ func boolInt(b bool) int {
 }
 
 const querySelect = `SELECT record_key, ts, host, session_id, project, model, source, location,
- prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, COALESCE(tool_prompt_tokens, 0), partial, cost_usd
+ prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, COALESCE(tool_prompt_tokens, 0), partial, cost_usd,
+ COALESCE(runtime, 'gem-agent'), COALESCE(backend, ''), COALESCE(backend_kind, 'vertex'), COALESCE(location_assumed, 0)
  FROM usage_records WHERE 1=1`
 
 func (s *sqliteStore) Query(f Filter) ([]model.PricedRecord, error) {
@@ -281,14 +329,16 @@ func (s *sqliteStore) Query(f Filter) ([]model.PricedRecord, error) {
 		var r model.PricedRecord
 		var tsUnix int64
 		var src string
-		var partial int
+		var partial, assumed int
 		if err := rows.Scan(
 			&r.Key, &tsUnix, &r.Host, &r.SessionID, &r.Project, &r.Model, &src, &r.Location,
 			&r.Usage.Prompt, &r.Usage.Output, &r.Usage.Thoughts, &r.Usage.Cached, &r.Usage.Total, &r.Usage.ToolPrompt,
 			&partial, &r.Cost.ListPriceUSD,
+			&r.Runtime, &r.Backend, &r.BackendKind, &assumed,
 		); err != nil {
 			return out, err
 		}
+		r.LocationAssumed = assumed != 0
 		r.Source = model.Source(src)
 		r.Partial = partial != 0
 		// Rows written before the tool-prompt column existed carry the bucket
@@ -303,7 +353,8 @@ func (s *sqliteStore) Query(f Filter) ([]model.PricedRecord, error) {
 }
 
 const repriceSelect = `SELECT record_key, COALESCE(ts, 0), model, source, location,
- prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, COALESCE(tool_prompt_tokens, 0), cost_usd
+ prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, COALESCE(tool_prompt_tokens, 0), cost_usd,
+ COALESCE(runtime, 'gem-agent'), COALESCE(backend, ''), COALESCE(backend_kind, 'vertex'), COALESCE(location_assumed, 0)
  FROM usage_records`
 
 func (s *sqliteStore) Reprice(price func(model.UsageRecord) model.Cost, dryRun bool) (RepriceResult, error) {
@@ -328,13 +379,18 @@ func (s *sqliteStore) Reprice(price func(model.UsageRecord) model.Cost, dryRun b
 		var src string
 		var old float64
 		var ts int64
+		var assumed int
 		if err := rows.Scan(
 			&rec.Key, &ts, &rec.Model, &src, &rec.Location,
 			&rec.Usage.Prompt, &rec.Usage.Output, &rec.Usage.Thoughts, &rec.Usage.Cached, &rec.Usage.Total, &rec.Usage.ToolPrompt, &old,
+			&rec.Runtime, &rec.Backend, &rec.BackendKind, &assumed,
 		); err != nil {
 			rows.Close()
 			return res, err
 		}
+		// The kind and region decided at ingest are the ones repriced: a
+		// non-Vertex row stays at 0, an assumed region stays assumed.
+		rec.LocationAssumed = assumed != 0
 		rec.Source = model.Source(src)
 		// The record is priced at its own time (ADR-0001), so repricing is
 		// deterministic and a later price period never reaches back into
@@ -383,28 +439,62 @@ func (s *sqliteStore) Reprice(price func(model.UsageRecord) model.Cost, dryRun b
 	return res, tx.Commit()
 }
 
-func (s *sqliteStore) IngestState(path string) (int64, bool, error) {
+func (s *sqliteStore) IngestState(path string) (int64, bool, collect.ParseState, error) {
 	var off int64
-	err := s.db.QueryRow("SELECT last_offset FROM ingest_state WHERE path = ?", path).Scan(&off)
+	var first sql.NullInt64
+	err := s.db.QueryRow("SELECT last_offset, first_resumed FROM ingest_state WHERE path = ?", path).Scan(&off, &first)
 	if err == sql.ErrNoRows {
-		return 0, false, nil
+		return 0, false, collect.ParseState{}, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, collect.ParseState{}, err
 	}
-	return off, true, nil
+	return off, true, collect.ParseState{FirstResumed: first.Int64, Known: first.Valid}, nil
 }
 
-func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64) error {
+func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error {
+	var first sql.NullInt64
+	if ps.Known {
+		first = sql.NullInt64{Int64: ps.FirstResumed, Valid: true}
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO ingest_state (path, size, mtime, last_offset, updated_at)
-		 VALUES (?,?,?,?,?)
+		`INSERT INTO ingest_state (path, size, mtime, last_offset, updated_at, first_resumed)
+		 VALUES (?,?,?,?,?,?)
 		 ON CONFLICT(path) DO UPDATE SET
 		   size=excluded.size, mtime=excluded.mtime,
-		   last_offset=excluded.last_offset, updated_at=excluded.updated_at`,
-		path, size, mtime, offset, time.Now().Unix(),
+		   last_offset=excluded.last_offset, updated_at=excluded.updated_at,
+		   first_resumed=excluded.first_resumed`,
+		path, size, mtime, offset, time.Now().Unix(), first,
 	)
 	return err
+}
+
+// sessionChunk keeps an IN list under SQLite's limit on bound variables.
+const sessionChunk = 500
+
+func (s *sqliteStore) CountGemAgentRowsBySession(ids []string) (int, error) {
+	total := 0
+	for len(ids) > 0 {
+		n := len(ids)
+		if n > sessionChunk {
+			n = sessionChunk
+		}
+		chunk := ids[:n]
+		ids = ids[n:]
+		args := make([]any, len(chunk))
+		marks := make([]string, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+			marks[i] = "?"
+		}
+		var c int
+		q := "SELECT COUNT(*) FROM usage_records WHERE COALESCE(runtime, 'gem-agent') = 'gem-agent' AND session_id IN (" + strings.Join(marks, ",") + ")"
+		if err := s.db.QueryRow(q, args...).Scan(&c); err != nil {
+			return total, err
+		}
+		total += c
+	}
+	return total, nil
 }
 
 func (s *sqliteStore) Close() error { return s.db.Close() }

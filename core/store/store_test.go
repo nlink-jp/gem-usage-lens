@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nlink-jp/gem-usage-lens/core/collect"
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 )
 
@@ -116,17 +117,22 @@ func TestRepriceRewritesFromTokenColumns(t *testing.T) {
 
 func TestIngestState(t *testing.T) {
 	st, _ := openTemp(t)
-	if off, ok, err := st.IngestState("/x"); err != nil || ok || off != 0 {
-		t.Fatalf("unknown path: %d %v %v", off, ok, err)
+	if off, ok, ps, err := st.IngestState("/x"); err != nil || ok || off != 0 || ps.Known {
+		t.Fatalf("unknown path: %d %v %+v %v", off, ok, ps, err)
 	}
-	if err := st.SetIngestState("/x", 100, 1, 100); err != nil {
+	if err := st.SetIngestState("/x", 100, 1, 100, collect.ParseState{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetIngestState("/x", 250, 2, 250); err != nil {
-		t.Fatal(err)
+	if off, ok, ps, _ := st.IngestState("/x"); !ok || off != 100 || ps.Known {
+		t.Fatalf("an unknown state is stored as unknown: %d %v %+v", off, ok, ps)
 	}
-	if off, ok, _ := st.IngestState("/x"); !ok || off != 250 {
-		t.Fatalf("%d %v", off, ok)
+	for _, want := range []collect.ParseState{collect.NoResume, {FirstResumed: 4096, Known: true}} {
+		if err := st.SetIngestState("/x", 250, 2, 250, want); err != nil {
+			t.Fatal(err)
+		}
+		if off, ok, ps, _ := st.IngestState("/x"); !ok || off != 250 || ps != want {
+			t.Fatalf("%d %v %+v, want %+v", off, ok, ps, want)
+		}
 	}
 }
 
@@ -208,5 +214,120 @@ func TestReopenKeepsRows(t *testing.T) {
 	defer st2.Close()
 	if got, _ := st2.Query(Filter{}); len(got) != 1 {
 		t.Fatal("rows must survive reopen (schema is IF NOT EXISTS)")
+	}
+}
+
+// A store written before ADR-0002 has none of its columns. Open adds them;
+// the rows it already held read as gem-agent / "" / vertex / not assumed, and
+// their keys, costs and locations do not change. The ingest state stored then
+// reads as not known yet (design §2.4).
+func TestMigrationFromBeforeADR0002(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `CREATE TABLE usage_records (record_key TEXT PRIMARY KEY, ts INTEGER, host TEXT, session_id TEXT,
+	 project TEXT, model TEXT, source TEXT, location TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
+	 thoughts_tokens INTEGER, cached_tokens INTEGER, total_tokens INTEGER, checksum_ok INTEGER, partial INTEGER,
+	 cost_usd REAL, ingested_at INTEGER, tool_prompt_tokens INTEGER);
+	 CREATE TABLE ingest_state (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, last_offset INTEGER, updated_at INTEGER);
+	 INSERT INTO usage_records VALUES ('projects/x/a.jsonl@120', 1764400000, 'h', 'a', '/p', 'gemini-4-neon', 'main', 'us-central1',
+	 1000, 100, 10, 0, 1110, 1, 0, 0.0123, 1, 0);
+	 INSERT INTO ingest_state VALUES ('/s/projects/x/a.jsonl', 900, 1, 900, 1);`
+	if _, err := db.Exec(old); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := st.Query(Filter{})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %d", err, len(got))
+	}
+	r := got[0]
+	if r.Runtime != "gem-agent" || r.Backend != "" || r.BackendKind != "vertex" || r.LocationAssumed {
+		t.Fatalf("an old row reads as gem-agent's: %+v", r.UsageRecord)
+	}
+	if r.Key != "projects/x/a.jsonl@120" || r.Cost.ListPriceUSD != 0.0123 || r.Location != "us-central1" {
+		t.Fatalf("an old row keeps its key, cost and location: %+v", r)
+	}
+	off, ok, ps, err := st.IngestState("/s/projects/x/a.jsonl")
+	if err != nil || !ok || off != 900 || ps.Known {
+		t.Fatalf("old ingest state: %d %v %+v %v", off, ok, ps, err)
+	}
+	// Reopening runs the migration again without effect.
+	st.Close()
+	if st, err = Open(p); err != nil {
+		t.Fatalf("a second Open must be idempotent: %v", err)
+	}
+}
+
+func TestNewColumnsRoundTrip(t *testing.T) {
+	st, _ := openTemp(t)
+	rec := priced("nagent:projects/x/b.jsonl@10", time.Unix(1764400000, 0), model.SourceRisk, model.Usage{Prompt: 10, Output: 1, Total: 11}, 0.5, false)
+	rec.Runtime, rec.Backend, rec.BackendKind, rec.LocationAssumed, rec.Location = "nagent", "gemini-eu", "vertex", true, ""
+	local := priced("nagent:projects/x/b.jsonl@90", time.Unix(1764400001, 0), model.SourceMain, model.Usage{Prompt: 10, Output: 1, Total: 11}, 0, false)
+	local.Runtime, local.Backend, local.BackendKind, local.Location = "nagent", "local", "openai", ""
+	if _, err := st.Upsert([]model.PricedRecord{rec, local}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Query(Filter{})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %d", err, len(got))
+	}
+	if got[0].Runtime != "nagent" || got[0].Backend != "gemini-eu" || got[0].BackendKind != "vertex" || !got[0].LocationAssumed {
+		t.Fatalf("%+v", got[0].UsageRecord)
+	}
+	if got[1].BackendKind != "openai" || got[1].LocationAssumed {
+		t.Fatalf("%+v", got[1].UsageRecord)
+	}
+	// Reprice sees the stored kind and mark.
+	seen := map[string]model.UsageRecord{}
+	if _, err := st.Reprice(func(r model.UsageRecord) model.Cost { seen[r.Key] = r; return model.Cost{} }, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := seen[rec.Key]; r.BackendKind != "vertex" || !r.LocationAssumed || r.Runtime != "nagent" {
+		t.Fatalf("reprice input: %+v", r)
+	}
+	if r := seen[local.Key]; r.BackendKind != "openai" {
+		t.Fatalf("reprice input: %+v", r)
+	}
+}
+
+func TestCountGemAgentRowsBySession(t *testing.T) {
+	st, _ := openTemp(t)
+	mk := func(key, session, runtime string) model.PricedRecord {
+		r := priced(key, time.Unix(1764400000, 0), model.SourceMain, model.Usage{Prompt: 1, Total: 1}, 0, false)
+		r.SessionID, r.Runtime = session, runtime
+		return r
+	}
+	recs := []model.PricedRecord{
+		mk("projects/x/u1.jsonl@1", "u1", ""),          // ingested as gem-agent before ADR-0002
+		mk("projects/x/u1.jsonl@2", "u1", "gem-agent"), // the same, by a later build
+		mk("nagent:projects/x/u1.jsonl@1", "u1", "nagent"),
+		mk("projects/y/g1.jsonl@1", "g1", "gem-agent"), // a real gem-agent session
+	}
+	if _, err := st.Upsert(recs); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.CountGemAgentRowsBySession([]string{"u1", "u2"}); err != nil || n != 2 {
+		t.Fatalf("only gem-agent rows with a nagent session id count: %d %v", n, err)
+	}
+	if n, _ := st.CountGemAgentRowsBySession(nil); n != 0 {
+		t.Fatalf("no ids: %d", n)
+	}
+	// More ids than one IN list may carry.
+	ids := make([]string, 1201)
+	for i := range ids {
+		ids[i] = "none"
+	}
+	ids[1200] = "u1"
+	if n, err := st.CountGemAgentRowsBySession(ids); err != nil || n != 2 {
+		t.Fatalf("chunked: %d %v", n, err)
 	}
 }

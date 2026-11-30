@@ -70,11 +70,11 @@ func Run(st store.Store, root string, tbl pricing.Table, host string) (Result, e
 	}
 	for _, path := range files {
 		res.FilesScanned++
-		offset, _, err := st.IngestState(path)
+		offset, _, ps, err := st.IngestState(path)
 		if err != nil {
 			return res, err
 		}
-		recs, stats, newOffset, _, err := collect.ParseFrom(path, collect.GemAgentRoot(root, collect.OriginDefault).Ref(path), offset, collect.ParseState{}, host)
+		recs, stats, newOffset, newState, err := collect.ParseFrom(path, collect.GemAgentRoot(root, collect.OriginDefault).Ref(path), offset, ps, host)
 		if err != nil {
 			res.FileErrors++
 			continue
@@ -107,7 +107,7 @@ func Run(st store.Store, root string, tbl pricing.Table, host string) (Result, e
 		if fi, err := os.Stat(path); err == nil {
 			mtime = fi.ModTime().Unix()
 		}
-		if err := st.SetIngestState(path, newOffset, mtime, newOffset); err != nil {
+		if err := st.SetIngestState(path, newOffset, mtime, newOffset, newState); err != nil {
 			return res, err
 		}
 	}
