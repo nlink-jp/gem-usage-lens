@@ -19,6 +19,13 @@
 # gem-agent itself: $GEMAGENT_STATE_DIR/sessions when that variable is set,
 # else ~/.local/state/gem-agent/sessions. Equivalent flag: --sessions-root.
 # sessions_root = "/custom/path/gem-agent/sessions"
+#
+# The same for nagent: $NAGENT_STATE_DIR/sessions when that variable is set,
+# else ~/.local/state/nagent/sessions. Equivalent flag: --nagent-sessions-root.
+# Both roots are read on every run and must not overlap. A gem-usage-lens
+# older than this key stops on it as unknown — update every copy that reads
+# this file.
+# nagent_sessions_root = "/custom/path/nagent/sessions"
 
 # Override or extend the built-in per-model rate table, keyed by model id.
 # Prices are USD per 1,000,000 tokens on the global endpoint; the multipliers

@@ -360,12 +360,17 @@ func runReport(args []string) error {
 	summary := fs.Bool("summary", false, "print period summary stats instead of rows")
 	compare := fs.Bool("compare", false, "compare this period vs the preceding equal-length period (needs --since)")
 	tz := fs.String("tz", "local", "timezone for day boundaries / today / month: local | utc | an IANA name")
+	backendKind := fs.String("backend-kind", "", "which calls to count: "+aggregate.ScopeValues+" (vertex, the default, is what the Vertex bill covers)")
 	asJSON := fs.Bool("json", false, "machine-readable JSON output")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	if err := aggregate.SortConflictsWithDense(*sortBy, *dense); err != nil {
+		return err
+	}
+	scope, err := aggregate.ParseScope(*backendKind)
+	if err != nil {
 		return err
 	}
 	loc, err := resolveTZ(*tz)
@@ -388,15 +393,18 @@ func runReport(args []string) error {
 	}
 	defer st.Close()
 
-	load := func(sinceU, untilU int64) ([]model.PricedRecord, error) {
+	// load applies the scope too, so both periods of --compare count the same
+	// calls (design §2.7); out is what the scope left out.
+	load := func(sinceU, untilU int64) (in, out []model.PricedRecord, err error) {
 		recs, err := st.Query(store.Filter{Since: sinceU, Until: untilU, Source: model.Source(*source)})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return applyFilters(recs, *modelFilter, *projectFilter), nil
+		in, out = aggregate.Partition(applyFilters(recs, *modelFilter, *projectFilter), scope)
+		return in, out, nil
 	}
 
-	recs, err := load(sinceU, untilU)
+	recs, excluded, err := load(sinceU, untilU)
 	if err != nil {
 		return err
 	}
@@ -411,7 +419,7 @@ func runReport(args []string) error {
 			end = now.Unix()
 		}
 		span := end - sinceU
-		prev, err := load(sinceU-span, sinceU)
+		prev, _, err := load(sinceU-span, sinceU)
 		if err != nil {
 			return err
 		}
@@ -422,7 +430,7 @@ func runReport(args []string) error {
 		return nil
 
 	case *summary:
-		s := aggregate.Summarize(recs, nil, loc)
+		s := aggregate.Summarize(recs, excluded, loc)
 		if *asJSON {
 			return printJSON(s)
 		}
@@ -465,8 +473,27 @@ func runReport(args []string) error {
 	if *asJSON {
 		return printJSON(rows)
 	}
-	printReport(os.Stdout, rows, false)
+	printReport(os.Stdout, rows, false, scope != aggregate.ScopeVertex)
+	printExcluded(os.Stdout, aggregate.Excluded(excluded))
 	return nil
+}
+
+// printExcluded says, in one line, what the scope left out of a table
+// (ADR-0002 decision 5): nothing is dropped silently.
+func printExcluded(w io.Writer, ex map[string]aggregate.KindCount) {
+	if len(ex) == 0 {
+		return
+	}
+	kinds := make([]string, 0, len(ex))
+	for k := range ex {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	parts := make([]string, len(kinds))
+	for i, k := range kinds {
+		parts[i] = fmt.Sprintf("%s %d call(s), %d tokens", k, ex[k].Records, ex[k].Tokens)
+	}
+	fmt.Fprintf(w, "excluded: %s — not in the Vertex cost (see --backend-kind)\n", strings.Join(parts, "; "))
 }
 
 // earliestTimestamp returns the oldest non-zero record timestamp (UTC), or
@@ -525,6 +552,10 @@ func printSummary(w io.Writer, s aggregate.Summary) {
 	if s.ChecksumMismatches > 0 {
 		fmt.Fprintf(w, "checksum: %d record(s) where the token buckets do not add up to total (run `verify`)\n", s.ChecksumMismatches)
 	}
+	if s.LocationAssumedRecords > 0 {
+		fmt.Fprintf(w, "region:  %d Vertex call(s) priced as global — the transcript did not say their region\n", s.LocationAssumedRecords)
+	}
+	printExcluded(w, s.Excluded)
 	fmt.Fprintln(w, "\n"+notionalNote)
 }
 
@@ -603,7 +634,10 @@ func printComparison(w io.Writer, cur, prev []model.PricedRecord) {
 // printReport prints aggregated rows as a table. withTimes adds STARTED and
 // LAST columns (each row's first and last record, as `sessions` needs: a
 // UUID session id says nothing about when the session ran).
-func printReport(w io.Writer, rows []aggregate.Row, withTimes bool) {
+// printReport renders rows. nonVertex adds a NON-VERTEX column, for a scope
+// that can include calls the Vertex cost does not cover; a row made only of
+// such calls shows its cost as n/a, not as a Vertex cost of zero.
+func printReport(w io.Writer, rows []aggregate.Row, withTimes, nonVertex bool) {
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	var trec, tpartial int
 	var tprompt, tout, tthoughts, tcached, ttool, ttotal int64
@@ -613,7 +647,12 @@ func printReport(w io.Writer, rows []aggregate.Row, withTimes bool) {
 	if withTimes {
 		times = "STARTED\tLAST\t"
 	}
-	fmt.Fprintln(tw, "KEY\t"+times+"RECORDS\tPROMPT\tCACHED\tOUTPUT\tTHOUGHTS\tTOOL\tTOTAL\tCOST(USD)")
+	nvHead := ""
+	if nonVertex {
+		nvHead = "NON-VERTEX\t"
+	}
+	fmt.Fprintln(tw, "KEY\t"+times+"RECORDS\t"+nvHead+"PROMPT\tCACHED\tOUTPUT\tTHOUGHTS\tTOOL\tTOTAL\tCOST(USD)")
+	var tnv int
 	for _, r := range rows {
 		trec += r.Records
 		tpartial += r.PartialRecords
@@ -631,15 +670,31 @@ func printReport(w io.Writer, rows []aggregate.Row, withTimes bool) {
 		if withTimes {
 			times = tableTime(r.FirstRecord) + "\t" + tableTime(r.LastRecord) + "\t"
 		}
-		fmt.Fprintf(tw, "%s%s\t%s%d\t%d\t%d\t%d\t%d\t%d\t%d\t$%.4f\n", r.Key, mark, times, r.Records, r.PromptTokens, r.CachedTokens, r.OutputTokens, r.ThoughtsTokens, r.ToolPromptTokens, r.TotalTokens, r.CostUSD)
+		tnv += r.NonVertexRecords
+		nv := ""
+		if nonVertex {
+			nv = fmt.Sprintf("%d\t", r.NonVertexRecords)
+		}
+		cost := fmt.Sprintf("$%.4f", r.CostUSD)
+		if r.OnlyNonVertex() {
+			cost = "n/a"
+		}
+		fmt.Fprintf(tw, "%s%s\t%s%d\t%s%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Key, mark, times, r.Records, nv, r.PromptTokens, r.CachedTokens, r.OutputTokens, r.ThoughtsTokens, r.ToolPromptTokens, r.TotalTokens, cost)
 	}
 	if withTimes {
 		times = "\t\t"
 	}
-	fmt.Fprintf(tw, "TOTAL\t%s%d\t%d\t%d\t%d\t%d\t%d\t%d\t$%.4f\n", times, trec, tprompt, tcached, tout, tthoughts, ttool, ttotal, tcost)
+	nv := ""
+	if nonVertex {
+		nv = fmt.Sprintf("%d\t", tnv)
+	}
+	fmt.Fprintf(tw, "TOTAL\t%s%d\t%s%d\t%d\t%d\t%d\t%d\t%d\t$%.4f\n", times, trec, nv, tprompt, tcached, tout, tthoughts, ttool, ttotal, tcost)
 	tw.Flush()
 	if tpartial > 0 {
 		fmt.Fprintf(w, "\n* %d record(s) come from pre-ADR-0057 transcripts (risk/compaction spend never recorded) — those buckets are a lower bound.\n", tpartial)
+	}
+	if nonVertex {
+		fmt.Fprintln(w, "\nNON-VERTEX counts calls on a backend other than Vertex (e.g. a local OpenAI-compatible server): their tokens are shown, their cost is not computed (n/a when a row has nothing else).")
 	}
 	fmt.Fprintln(w, "\nCACHED is the share of PROMPT served from cache (not an addition). THOUGHTS bill at the output price. TOOL is built-in tool results (search grounding, URL context) fed back as input. "+notionalNote)
 }
@@ -674,10 +729,15 @@ func runSessions(args []string) error {
 	sortBy := fs.String("sort", sessionsDefaultSort, "sort rows: "+aggregate.SortValues)
 	top := fs.Int("top", 0, "keep only the top N rows after sorting (0 = all; with the default time order that is the oldest N)")
 	tz := fs.String("tz", "local", "timezone for STARTED / LAST and first_record / last_record: local | utc | an IANA name")
+	backendKind := fs.String("backend-kind", "", "which calls to count: "+aggregate.ScopeValues+" (vertex, the default, is what the Vertex bill covers)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	loc, err := resolveTZ(*tz)
+	if err != nil {
+		return err
+	}
+	scope, err := aggregate.ParseScope(*backendKind)
 	if err != nil {
 		return err
 	}
@@ -687,10 +747,11 @@ func runSessions(args []string) error {
 	}
 	defer st.Close()
 
-	recs, err := st.Query(store.Filter{})
+	all, err := st.Query(store.Filter{})
 	if err != nil {
 		return err
 	}
+	recs, excluded := aggregate.Partition(all, scope)
 	rows, err := aggregate.Aggregate(recs, []aggregate.Dimension{aggregate.BySession}, loc)
 	if err != nil {
 		return err
@@ -704,7 +765,8 @@ func runSessions(args []string) error {
 	if *asJSON {
 		return printJSON(rows)
 	}
-	printReport(os.Stdout, rows, true)
+	printReport(os.Stdout, rows, true, scope != aggregate.ScopeVertex)
+	printExcluded(os.Stdout, aggregate.Excluded(excluded))
 	return nil
 }
 
@@ -820,6 +882,7 @@ func printModels(w io.Writer, tbl pricing.Table, cfg *config.Config, now time.Ti
 
 type verifyRow struct {
 	Session           string `json:"session"`
+	Runtime           string `json:"runtime"`
 	Path              string `json:"path"`
 	HeaderFound       bool   `json:"header_found"`
 	Location          string `json:"location"`
@@ -829,7 +892,14 @@ type verifyRow struct {
 	Skipped           int    `json:"skipped"`
 	ToolPromptDerived int    `json:"tool_prompt_derived"`
 	ChecksumMismatch  int    `json:"checksum_mismatch"`
-	Error             string `json:"error,omitempty"`
+	// KindUnknown and LocationAssumed are ADR-0002's: records whose backend
+	// kind could not be resolved (priced as Vertex), and Vertex records whose
+	// region the transcript did not say (priced as global). Neither is a
+	// failure.
+	KindUnknown     int    `json:"kind_unknown"`
+	LocationAssumed int    `json:"location_assumed"`
+	NotRead         string `json:"not_read,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func runVerify(args []string) error {
@@ -844,55 +914,67 @@ func runVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := cf.root(cfg)
+	roots, err := cf.readRoots(cfg)
 	if err != nil {
 		return err
-	}
-	files, err := collect.Discover(root)
-	if err != nil {
-		return err
-	}
-	if len(files) == 0 {
-		return fmt.Errorf("no transcripts found under %s (run gem-agent first, or point --sessions-root at its sessions dir)", root)
 	}
 	host, _ := os.Hostname()
 
 	var rows []verifyRow
 	var totals verifyRow
-	var partialFiles, mismatchFiles int
-	for _, path := range files {
-		row := verifyRow{Session: collect.SessionID(path), Path: path}
-		hdr, err := collect.ReadHeader(path)
-		if err == nil {
-			row.HeaderFound = hdr.Found
-			row.Location = hdr.Location
+	var partialFiles, mismatchFiles, fileCount int
+	for _, root := range roots {
+		files, err := collect.Discover(root.Path)
+		if err != nil {
+			return fmt.Errorf("%s sessions root: %w", root.Name, err)
 		}
-		recs, st, perr := collect.ParseFile(path, collect.GemAgentRoot(root, collect.OriginDefault).Ref(path), host)
-		if perr != nil {
-			row.Error = perr.Error()
+		for _, path := range files {
+			fileCount++
+			row := verifyRow{Session: collect.SessionID(path), Runtime: root.Name, Path: path}
+			if root.Skips(path) {
+				row.NotRead = "named like nagent's keys (" + collect.NagentKeyPrefix + "…): not read"
+				rows = append(rows, row)
+				continue
+			}
+			hdr, err := collect.ReadHeader(path)
+			if err == nil {
+				row.HeaderFound = hdr.Found
+				row.Location = hdr.Location
+			}
+			recs, st, perr := collect.ParseFile(path, root.Ref(path), host)
+			if perr != nil {
+				row.Error = perr.Error()
+			}
+			row.Records = len(recs)
+			row.Legacy, row.LegacySide, row.Skipped, row.ChecksumMismatch = st.Legacy, st.LegacySide, st.Skipped, st.ChecksumMismatch
+			row.ToolPromptDerived = st.ToolPromptDerived
+			row.KindUnknown, row.LocationAssumed = st.KindUnknown, st.LocationAssumed
+			totals.Records += row.Records
+			totals.Legacy += row.Legacy
+			totals.LegacySide += row.LegacySide
+			totals.Skipped += row.Skipped
+			totals.ToolPromptDerived += row.ToolPromptDerived
+			totals.ChecksumMismatch += row.ChecksumMismatch
+			totals.KindUnknown += row.KindUnknown
+			totals.LocationAssumed += row.LocationAssumed
+			if row.Legacy+row.LegacySide+row.Skipped > 0 {
+				partialFiles++
+			}
+			if row.ChecksumMismatch > 0 {
+				mismatchFiles++
+			}
+			rows = append(rows, row)
 		}
-		row.Records = len(recs)
-		row.Legacy, row.LegacySide, row.Skipped, row.ChecksumMismatch = st.Legacy, st.LegacySide, st.Skipped, st.ChecksumMismatch
-		row.ToolPromptDerived = st.ToolPromptDerived
-		totals.Records += row.Records
-		totals.Legacy += row.Legacy
-		totals.LegacySide += row.LegacySide
-		totals.Skipped += row.Skipped
-		totals.ToolPromptDerived += row.ToolPromptDerived
-		totals.ChecksumMismatch += row.ChecksumMismatch
-		if row.Legacy+row.LegacySide+row.Skipped > 0 {
-			partialFiles++
-		}
-		if row.ChecksumMismatch > 0 {
-			mismatchFiles++
-		}
-		rows = append(rows, row)
 	}
-
+	// One empty root is a machine that runs one runtime; both empty is a
+	// misconfiguration (ADR-0002 decision 1).
+	if fileCount == 0 {
+		return fmt.Errorf("no transcripts found under %s or %s (run gem-agent or nagent first, or point --sessions-root / --nagent-sessions-root at their sessions dirs)", roots[0].Path, roots[1].Path)
+	}
 	if *asJSON {
 		return printJSON(map[string]any{
 			"files":          rows,
-			"total_files":    len(files),
+			"total_files":    fileCount,
 			"partial_files":  partialFiles,
 			"mismatch_files": mismatchFiles,
 			"totals":         totals,
@@ -900,9 +982,9 @@ func runVerify(args []string) error {
 	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "SESSION\tHEADER\tLOCATION\tRECORDS\tLEGACY\tSIDE\tSKIPPED\tTOOL-DERIVED\tCHECKSUM-NG\tNOTE")
+	fmt.Fprintln(tw, "SESSION\tRUNTIME\tHEADER\tLOCATION\tRECORDS\tLEGACY\tSIDE\tSKIPPED\tTOOL-DERIVED\tKIND-UNKNOWN\tLOC-ASSUMED\tCHECKSUM-NG\tNOTE")
 	for _, r := range rows {
-		finding := r.Legacy+r.LegacySide+r.Skipped+r.ToolPromptDerived+r.ChecksumMismatch > 0 || r.Error != "" || !r.HeaderFound
+		finding := r.Legacy+r.LegacySide+r.Skipped+r.ToolPromptDerived+r.ChecksumMismatch+r.KindUnknown+r.LocationAssumed > 0 || r.Error != "" || r.NotRead != "" || !r.HeaderFound
 		if !*all && !finding {
 			continue
 		}
@@ -910,13 +992,22 @@ func runVerify(args []string) error {
 		if !r.HeaderFound {
 			hdr = "MISSING"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Session, hdr, orDash(r.Location), r.Records, r.Legacy, r.LegacySide, r.Skipped, r.ToolPromptDerived, r.ChecksumMismatch, r.Error)
+		if r.NotRead != "" {
+			hdr = "—"
+		}
+		note := r.Error
+		if r.NotRead != "" {
+			note = r.NotRead
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r.Session, r.Runtime, hdr, orDash(r.Location), r.Records, r.Legacy, r.LegacySide, r.Skipped, r.ToolPromptDerived, r.KindUnknown, r.LocationAssumed, r.ChecksumMismatch, note)
 	}
-	fmt.Fprintf(tw, "TOTAL (%d files)\t\t\t%d\t%d\t%d\t%d\t%d\t%d\t%d partial file(s)\n", len(files), totals.Records, totals.Legacy, totals.LegacySide, totals.Skipped, totals.ToolPromptDerived, totals.ChecksumMismatch, partialFiles)
+	fmt.Fprintf(tw, "TOTAL (%d files)\t\t\t\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d partial file(s)\n", fileCount, totals.Records, totals.Legacy, totals.LegacySide, totals.Skipped, totals.ToolPromptDerived, totals.KindUnknown, totals.LocationAssumed, totals.ChecksumMismatch, partialFiles)
 	tw.Flush()
 	fmt.Println("\nLEGACY = main-loop records written before gem-agent ADR-0057 (source/model filled from the header; risk/compaction spend was never recorded).")
 	fmt.Println("SIDE = legacy side-call records taken as a lower bound; SKIPPED = legacy side-calls with no model to price.")
 	fmt.Println("TOOL-DERIVED = records whose tool-result tokens (toolUsePromptTokenCount: search grounding, URL context) were present only inside total; the remainder is billed as input.")
+	fmt.Println("KIND-UNKNOWN = records whose backend kind could not be resolved; they are priced as Vertex (counting too much is the safe side for a budget).")
+	fmt.Println("LOC-ASSUMED = Vertex records whose region the transcript did not say (nagent records only main's); priced as global. Not a failure.")
 	fmt.Println("CHECKSUM-NG = records where prompt + output + thoughts + tool prompt != total; any non-zero count means this build misreads the transcript.")
 	if totals.ChecksumMismatch > 0 {
 		return fmt.Errorf("%d record(s) failed the accounting checksum", totals.ChecksumMismatch)
@@ -936,8 +1027,13 @@ func orDash(s string) string {
 func runWatch(args []string) error {
 	fs := flag.NewFlagSet("watch", flag.ExitOnError)
 	intervalStr := fs.String("interval", "5s", "poll interval (e.g. 5s, 30s, 2m)")
+	backendKind := fs.String("backend-kind", "", "which calls to count: "+aggregate.ScopeValues+" (vertex, the default, is what the Vertex bill covers)")
 	cf := registerConfigFlags(fs, true)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	scope, err := aggregate.ParseScope(*backendKind)
+	if err != nil {
 		return err
 	}
 	interval, err := time.ParseDuration(*intervalStr)
@@ -968,10 +1064,11 @@ func runWatch(args []string) error {
 		if err := rootErrors(res.RootErrors); err != nil {
 			fmt.Fprintf(os.Stderr, "ingest: %v\n", err)
 		}
-		recs, err := st.Query(store.Filter{})
+		all, err := st.Query(store.Filter{})
 		if err != nil {
 			return 0, 0, 0, err
 		}
+		recs, _ := aggregate.Partition(all, scope)
 		for _, r := range recs {
 			total += r.Cost.ListPriceUSD
 		}
@@ -1090,12 +1187,7 @@ func runDoctor(args []string) error {
 	// Report the config before anything else: if it fails to parse, that is
 	// the finding, and every path below would be the un-overridden default.
 	cfg, cfgPath, cfgFound, cfgErr := config.Load(*cf.path)
-	gemDef, _, err := platform.DefaultRoots()
-	if err != nil {
-		return err
-	}
-	def := gemDef.Path
-	root, err := cf.root(cfg)
+	roots, err := cf.roots(cfg)
 	if err != nil {
 		return err
 	}
@@ -1124,31 +1216,72 @@ func runDoctor(args []string) error {
 	}
 
 	fmt.Println("\nsources:")
-	reportDir("sessions", root, def)
-	if v := os.Getenv(platform.GemAgentStateDirEnv); v != "" {
-		fmt.Printf("           %s=%s\n", platform.GemAgentStateDirEnv, v)
+	var nagentIDs []string
+	for _, r := range roots {
+		files, derr := collect.Discover(r.Path)
+		reportRoot(r, len(files), derr)
+		skipped := 0
+		for _, f := range files {
+			if r.Skips(f) {
+				skipped++
+				continue
+			}
+			if r.Name == model.RuntimeNagent {
+				nagentIDs = append(nagentIDs, collect.SessionID(f))
+			}
+		}
+		if skipped > 0 {
+			fmt.Printf("  [note   ] %d file(s) named like nagent's keys (%s…) under this root are not read\n", skipped, collect.NagentKeyPrefix)
+		}
 	}
-	if files, err := collect.Discover(root); err == nil {
-		fmt.Printf("           %d transcript(s)\n", len(files))
+	for _, env := range []string{platform.GemAgentStateDirEnv, platform.NagentStateDirEnv} {
+		if v := os.Getenv(env); v != "" {
+			fmt.Printf("           %s=%s\n", env, v)
+		}
+	}
+	overlap := collect.CheckOverlap(roots[0], roots[1])
+	if overlap != nil {
+		fmt.Printf("  [OVERLAP] %v\n", overlap)
 	}
 	fmt.Printf("\ndata:   %s\n", data)
-	fmt.Println("\n(the sessions root is overridable via config [sources] sessions_root and --sessions-root)")
+	if n := misIngested(filepath.Join(data, "usage.db"), nagentIDs); n > 0 {
+		fmt.Printf("  [note   ] %d row(s) stored as gem-agent's belong to nagent sessions — ingested by a build that read one root at a time.\n", n)
+		fmt.Println("           They are priced as Vertex. To count them as nagent's, delete usage.db and ingest again.")
+	}
+	fmt.Println("\n(the roots are overridable via config [sources] sessions_root / nagent_sessions_root and --sessions-root / --nagent-sessions-root)")
 
-	// A broken config is a failure, not a note — exit non-zero so a scripted
-	// health check catches it.
-	return cfgErr
+	if cfgErr != nil {
+		return cfgErr
+	}
+	return overlap
 }
 
-// reportDir prints the effective directory and, when it differs from the
-// inferred default, says so — otherwise an override that silently failed to
-// apply is indistinguishable from one that worked.
-func reportDir(label, dir, def string) {
+// misIngested counts the gem-agent rows whose session ID is a nagent
+// transcript's (ADR-0002 decision 3, as revised). An absent store is not
+// created just to be asked.
+func misIngested(dbPath string, nagentIDs []string) int {
+	if len(nagentIDs) == 0 || !fileExists(dbPath) {
+		return 0
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return 0
+	}
+	defer st.Close()
+	n, _ := st.CountGemAgentRowsBySession(nagentIDs)
+	return n
+}
+
+// reportRoot prints one sessions root: its state, the path, where the path
+// came from and how many transcripts it holds.
+func reportRoot(r collect.Root, files int, discoverErr error) {
 	status := "MISSING"
-	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+	if fi, err := os.Stat(r.Path); err == nil && fi.IsDir() {
 		status = "ok"
 	}
-	fmt.Printf("  %-8s [%-7s] %s\n", label, status, dir)
-	if dir != def {
-		fmt.Printf("           overridden (inferred default: %s)\n", def)
+	fmt.Printf("  %-9s [%-7s] %s\n", r.Name, status, r.Path)
+	fmt.Printf("            from %s; %d transcript(s)\n", r.Origin, files)
+	if discoverErr != nil {
+		fmt.Printf("            [ERROR  ] %v\n", discoverErr)
 	}
 }

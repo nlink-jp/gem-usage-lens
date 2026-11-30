@@ -1,11 +1,13 @@
 # gem-usage-lens
 
-Token usage and cost analyzer for [gem-agent](https://github.com/nlink-jp/gem-agent)
-session transcripts (Vertex AI Gemini).
+Token usage and cost analyzer for the session transcripts of
+[gem-agent](https://github.com/nlink-jp/gem-agent) and
+[nagent](https://github.com/nlink-jp/nagent) (Vertex AI Gemini).
 
-gem-agent writes one accounting record per model call into its session
+Both runtimes write one accounting record per model call into their session
 transcripts — prompt / output / thinking / cached token counts, the model, and
-which part of the agent spent them. Vertex AI never reports money, so
+which part of the agent spent them. Both are read into one store, so a month
+in which you used both has one budget, as it has one Vertex bill. Vertex AI never reports money, so
 `gem-usage-lens` reads those records, applies the Vertex AI list price, keeps
 the result in a local SQLite store, and reports it by day, session, project,
 model and call source. It also tracks a **calendar-month budget** with a pace
@@ -36,7 +38,9 @@ Or download a release archive from the
 the `gem-usage-lens` binary on your PATH.
 
 Requirements: gem-agent's transcripts under `~/.local/state/gem-agent/sessions`
-(or wherever `GEMAGENT_STATE_DIR` points). No credentials, no network.
+(or wherever `GEMAGENT_STATE_DIR` points), nagent's under
+`~/.local/state/nagent/sessions` (or wherever `NAGENT_STATE_DIR` points), or
+both. No credentials, no network.
 
 ## Quick start
 
@@ -52,14 +56,14 @@ gem-usage-lens budget --limit-usd 100
 | Command | What it does |
 |---------|--------------|
 | `ingest` | Read only the bytes appended since last time and upsert them into the store. Safe to run any time. |
-| `report` | Aggregate the store. `--since` / `--until` / `--group-by` / `--source` / `--model` / `--project` / `--sort` / `--top` / `--dense` / `--summary` / `--compare` / `--tz` / `--json`. |
+| `report` | Aggregate the store. `--since` / `--until` / `--group-by` / `--source` / `--model` / `--project` / `--sort` / `--top` / `--dense` / `--summary` / `--compare` / `--backend-kind` / `--tz` / `--json`. |
 | `budget` | Calendar-month budget state: used, remaining, warning state, pace forecast. `--limit-usd` / `--limit-tokens` / `--warn` / `--critical` / `--tz` / `--json`. |
-| `sessions` | One row per session with its first and last model call, in chronological order (`--sort time` is the default, so `--top N` alone is the oldest N; `--sort cost --top 10` for the biggest). `--tz` / `--json`. |
+| `sessions` | One row per session with its first and last model call, in chronological order (`--sort time` is the default, so `--top N` alone is the oldest N; `--sort cost --top 10` for the biggest). `--backend-kind` / `--tz` / `--json`. |
 | `models` | The rate table — one row per price period, with the instant it starts — its verification date, and which entries come from your config. |
 | `reprice` | Recompute stored costs after a rate change (config or a new build). `--dry-run` previews. |
-| `verify` | Check every transcript's accounting checksum (`prompt + output + thoughts + tool prompt == total`) and list files written before gem-agent ADR-0057. |
-| `doctor` | Show the resolved sessions root, config path (or every path searched) and store path. |
-| `watch` | Poll and ingest continuously, printing live cost deltas (`--interval 5s`). |
+| `verify` | Check every transcript's accounting checksum (`prompt + output + thoughts + tool prompt == total`) under both roots; list files written before gem-agent ADR-0057, and nagent calls whose region had to be assumed. Fails only when neither root holds a transcript. |
+| `doctor` | Show both resolved sessions roots (and where each came from), the config path (or every path searched) and the store path. |
+| `watch` | Poll and ingest continuously, printing live cost deltas (`--interval 5s`, `--backend-kind`). |
 | `daemon` | `install` / `uninstall` / `status` a launchd job that runs `ingest` periodically (macOS). Install it from the installed binary (Homebrew / PATH), not a development build that gets rebuilt. |
 
 `--since` accepts a date (`2026-09-01`), a datetime (`2026-09-01T09:00`),
@@ -92,6 +96,34 @@ web_search            5        257       0         2968    1947      5172      $
 `--summary` prints active days, daily average, peak day, a 30-day projection,
 and — importantly — `unpriced_records`: calls stored at $0 because their model
 was not in the rate table when ingested. See [Pricing](#pricing).
+
+#### Vertex calls and the others
+
+nagent can run a use on an OpenAI-compatible server (a profile of
+`kind = "openai"`, usually a local LLM). Only **Vertex** calls are priced, so:
+
+- `report`, `sessions`, `watch` and `budget` count Vertex calls by default.
+  What they left out is always printed — `excluded: openai 21 call(s), …` under
+  a table, and `excluded` in `--summary --json` — never dropped silently.
+- `--backend-kind openai|all` (on `report`, `sessions`, `watch`) shows the other
+  calls too. Their tokens are counted; their cost is not computed. A
+  `NON-VERTEX` column counts them, and a row made of them alone shows its cost
+  as `n/a`. `budget` always measures Vertex calls: it watches the Vertex bill.
+- A local model is never reported as unpriced, and never gets a Vertex price —
+  even an id such as `google/gemma-…` that would match one once `google/` is
+  stripped.
+- `--group-by runtime`, `backend` and `backend_kind` break the totals down
+  (gem-agent's calls name no backend and show as `(none)`).
+
+A paid OpenAI-compatible service is not priced either: this tool measures the
+Vertex bill, and the left-out calls are on screen.
+
+**Regions.** Vertex prices regional endpoints at 1.1× the global one. nagent
+records only the main profile's region, in the session header; a Vertex call on
+another profile — a risk or summary call in a session whose main is local — or
+any call after a resume has no recorded region. Such calls are priced as global
+and counted as `location_assumed_records` in `--summary` (`LOC-ASSUMED` in
+`verify`).
 
 ### Budget
 
@@ -196,8 +228,10 @@ override as `gemini-4-argon`, which the qualified id resolves to. See [config.ex
 3. `~/Library/Application Support/gem-usage-lens/config.toml` (macOS)
 
 Every setting is optional. Unknown keys are an error. Sections:
-`[sources] sessions_root`, `[pricing.models."<id>"]`, `[budget]`.
-`doctor` prints which file loaded.
+`[sources] sessions_root` (gem-agent's root) / `nagent_sessions_root`,
+`[pricing.models."<id>"]`, `[budget]`. `doctor` prints which file loaded.
+`nagent_sessions_root` is new in this version: an older `gem-usage-lens` stops
+on it as an unknown key, so update every copy that reads the same config.
 
 The store lives at `~/Library/Application Support/gem-usage-lens/usage.db` on
 macOS (`$XDG_DATA_HOME/gem-usage-lens` elsewhere), owner-only. Rows are never
@@ -207,15 +241,24 @@ deleted by `ingest`, so history outlives the transcripts.
 
 | Item | Value |
 |------|-------|
-| Sessions root | `$GEMAGENT_STATE_DIR/sessions`, else `~/.local/state/gem-agent/sessions` |
+| gem-agent sessions root | `$GEMAGENT_STATE_DIR/sessions`, else `~/.local/state/gem-agent/sessions` (`--sessions-root`, `[sources] sessions_root`) |
+| nagent sessions root | `$NAGENT_STATE_DIR/sessions`, else `~/.local/state/nagent/sessions` (`--nagent-sessions-root`, `[sources] nagent_sessions_root`) |
 | Files | `**/*.jsonl` (one per session; a resume appends to the same file, `/clear` starts a new file — gem-agent ADR-0071, v0.66.0) |
-| Records | `{"kind":"usage","data":{"source","model","prompt","output","thoughts","cached","total"}}` and the session header's `model` / `project` / `location` |
+| Records | `{"kind":"usage","data":{"source","model","prompt","output","thoughts","cached","total"}}` and the session header's `model` / `project` / `location`; nagent adds `purpose` / `backend` / `backend_kind` to each record and `uses` to the header |
 
-Records are keyed by file (relative to the sessions root) and byte offset, so
-re-running `ingest` never double counts, and the GUI, `watch` and the daemon
-can ingest concurrently. A line still being written is left for the next run.
-Changing the sessions root re-keys every file: delete `usage.db` afterwards
-rather than ingest the same transcripts twice.
+Both roots are read on every run; a root that does not exist is skipped. The
+two must not overlap — the same directory, or one inside the other — or one file
+would be counted twice; `ingest`, `watch`, `verify` and `doctor` refuse that.
+
+Records are keyed by file (relative to its sessions root) and byte offset —
+nagent's with a `nagent:` prefix — so re-running `ingest` never double counts,
+and the GUI, `watch` and the daemon can ingest concurrently. A line still being
+written is left for the next run. Changing a sessions root re-keys its files:
+delete `usage.db` afterwards rather than ingest the same transcripts twice.
+
+A build before this version read one root at a time; pointed at nagent's root,
+it stored nagent's calls as gem-agent's. `doctor` finds such rows by session ID;
+delete `usage.db` and ingest again to count them as nagent's.
 
 Transcripts from gem-agent before v0.55 (ADR-0057, 2026-08-30) carry only main-loop rounds
 without `source` / `model`; those are filled from the header and flagged
@@ -225,7 +268,10 @@ without `source` / `model`; those are filled from the header and flagged
 
 `report --json`, `report --summary --json`, `budget --json`, `sessions --json`,
 `models --json` and `verify --json` are stable machine-readable outputs; the
-GUI consumes the first three. `models --json` has `models` (model → the rates
+GUI consumes the first three. Every row carries `non_vertex_records` /
+`non_vertex_tokens` (0 in the default scope), and the summary carries
+`excluded` (kind → `{"records", "tokens"}`, `{}` when nothing was left out) and
+`location_assumed_records`; all of them are written even at zero. `models --json` has `models` (model → the rates
 in force now) and `schedule` (model → every price period, each with `from`:
 the RFC 3339 instant it starts, or `""` for the first period). Timestamps are RFC 3339 with whole seconds.
 Every row carries `first_record` / `last_record` (the bucket's earliest and
@@ -247,6 +293,8 @@ make vet        # host + linux + windows
 ## Documents
 
 - [RFP (design)](docs/en/gem-usage-lens-rfp.md) · [日本語](docs/ja/gem-usage-lens-rfp.ja.md)
+- [ADR-0002 — reading nagent's transcripts](docs/en/adr/0002-read-nagent-transcripts.md) · [日本語](docs/ja/adr/0002-read-nagent-transcripts.ja.md),
+  and its [detailed design](docs/en/nagent-support-design.md) · [日本語](docs/ja/nagent-support-design.ja.md)
 - [gem-agent ADR-0057 — accounting records](https://github.com/nlink-jp/gem-agent/blob/main/docs/en/adr/0057-usage-accounting-records.md)
 
 ## License

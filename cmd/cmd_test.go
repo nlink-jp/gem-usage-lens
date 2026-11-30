@@ -178,8 +178,8 @@ func TestPrintReportTimeColumns(t *testing.T) {
 		{Key: "unknown", Records: 1},
 	}
 	var without, with bytes.Buffer
-	printReport(&without, rows, false)
-	printReport(&with, rows, true)
+	printReport(&without, rows, false, false)
+	printReport(&with, rows, true, false)
 	if strings.Contains(without.String(), "STARTED") {
 		t.Fatalf("report must not grow time columns:\n%s", without.String())
 	}

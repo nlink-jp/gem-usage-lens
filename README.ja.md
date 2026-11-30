@@ -1,10 +1,12 @@
 # gem-usage-lens
 
-[gem-agent](https://github.com/nlink-jp/gem-agent)（Vertex AI Gemini）のセッション
+[gem-agent](https://github.com/nlink-jp/gem-agent) と
+[nagent](https://github.com/nlink-jp/nagent)（Vertex AI Gemini）のセッション
 transcript からトークン使用量とコストを集計する CLI。
 
-gem-agent はモデル呼び出しごとに会計レコード（prompt / output / thinking / cached の
-トークン数、モデル、どの処理が消費したか）を transcript に書きます。Vertex AI は
+どちらのランタイムも、モデル呼び出しごとに会計レコード（prompt / output / thinking /
+cached のトークン数、モデル、どの処理が消費したか）を transcript に書きます。両方を
+1 つの store に取り込むので、両方を使った月も、Vertex の請求と同じく予算は 1 本です。Vertex AI は
 金額を返さないので、`gem-usage-lens` がそのレコードを読み、Vertex AI の定価を掛け、
 ローカルの SQLite に蓄積して、日・セッション・プロジェクト・モデル・呼び出し種別で
 集計します。**暦月の予算**とペース予測も持ちます。
@@ -32,7 +34,9 @@ brew install nlink-jp/tap/gem-usage-lens
 展開し、`gem-usage-lens` を PATH に置きます。
 
 前提: gem-agent の transcript が `~/.local/state/gem-agent/sessions`（または
-`GEMAGENT_STATE_DIR` 配下）にあること。認証情報・ネットワークは不要です。
+`GEMAGENT_STATE_DIR` 配下）に、nagent の transcript が `~/.local/state/nagent/sessions`
+（または `NAGENT_STATE_DIR` 配下）にあること。片方だけでも構いません。認証情報・
+ネットワークは不要です。
 
 ## クイックスタート
 
@@ -48,14 +52,14 @@ gem-usage-lens budget --limit-usd 100
 | コマンド | 内容 |
 |----------|------|
 | `ingest` | 前回以降に追記されたバイトだけを読み、store へ upsert。いつ実行しても安全。 |
-| `report` | store を集計。`--since` / `--until` / `--group-by` / `--source` / `--model` / `--project` / `--sort` / `--top` / `--dense` / `--summary` / `--compare` / `--tz` / `--json`。 |
+| `report` | store を集計。`--since` / `--until` / `--group-by` / `--source` / `--model` / `--project` / `--sort` / `--top` / `--dense` / `--summary` / `--compare` / `--backend-kind` / `--tz` / `--json`。 |
 | `budget` | 暦月予算の状態: 消費・残量・警告状態・ペース予測。`--limit-usd` / `--limit-tokens` / `--warn` / `--critical` / `--tz` / `--json`。 |
-| `sessions` | セッションごとに 1 行。最初と最後のモデル呼び出し時刻つきで時系列順（既定 `--sort time` なので `--top N` 単独は古い方から N 件。大きい順は `--sort cost --top 10`）。`--tz` / `--json`。 |
+| `sessions` | セッションごとに 1 行。最初と最後のモデル呼び出し時刻つきで時系列順（既定 `--sort time` なので `--top N` 単独は古い方から N 件。大きい順は `--sort cost --top 10`）。`--backend-kind` / `--tz` / `--json`。 |
 | `models` | 単価表（価格の期間ごとに 1 行、開始の瞬間つき）と検証日、config 由来のエントリ。 |
 | `reprice` | 単価変更後（config または新ビルド）に蓄積済みコストを再計算。`--dry-run` で確認。 |
-| `verify` | 全 transcript の会計チェックサム（`prompt + output + thoughts + tool prompt == total`）を検査し、gem-agent ADR-0057 以前のファイルを列挙。 |
-| `doctor` | sessions root・config パス（無ければ探索した全パス）・store パスを表示。 |
-| `watch` | ポーリングで継続取り込みし、コスト差分をライブ表示（`--interval 5s`）。 |
+| `verify` | 2 つの場所の全 transcript の会計チェックサム（`prompt + output + thoughts + tool prompt == total`）を検査し、gem-agent ADR-0057 以前のファイルと、リージョンを仮定した nagent の呼び出しを列挙。どちらの場所にも transcript が無いときだけ失敗。 |
+| `doctor` | 2 つの sessions root（それぞれどこから決まったか）・config パス（無ければ探索した全パス）・store パスを表示。 |
+| `watch` | ポーリングで継続取り込みし、コスト差分をライブ表示（`--interval 5s`、`--backend-kind`）。 |
 | `daemon` | `ingest` を定期実行する launchd ジョブの `install` / `uninstall` / `status`（macOS）。再ビルドされる開発ビルドではなく、インストール済みバイナリ（Homebrew / PATH）から登録してください。 |
 
 `--since` は日付（`2026-09-01`）、日時（`2026-09-01T09:00`）、RFC 3339、相対
@@ -85,6 +89,35 @@ web_search            5        257       0         2968    1947      5172      $
 
 `--summary` は稼働日数・日平均・ピーク日・30 日換算に加え、**`unpriced_records`**
 （取り込み時に単価表に無かったモデルの $0 行数）を出します。[単価](#単価) を参照。
+
+#### Vertex の呼び出しと、それ以外
+
+nagent は、用途を OpenAI 互換のサーバー（`kind = "openai"` のプロファイル。たいていは
+ローカルの LLM）で動かせます。値段を付けるのは **Vertex** の呼び出しだけなので、次の
+ようになります。
+
+- `report`・`sessions`・`watch`・`budget` は、既定で Vertex の呼び出しを数えます。
+  外したものは必ず表示します。表の下に `excluded: openai 21 call(s), …`、
+  `--summary --json` に `excluded` が出ます。黙って落とすことはありません。
+- `--backend-kind openai|all`（`report`・`sessions`・`watch`）で、それ以外の呼び出しも
+  出せます。トークンは数えますが、費用は計算しません。`NON-VERTEX` の列がその件数で、
+  それだけでできた行の費用は `n/a` と出ます。`budget` は Vertex の請求を見張るもの
+  なので、常に Vertex の呼び出しを数えます。
+- ローカルのモデルを「単価のないモデル」として警告することも、Vertex の単価を付ける
+  こともありません。`google/` を外すと Vertex のモデルに一致する `google/gemma-…` の
+  ような ID でも同じです。
+- `--group-by runtime`・`backend`・`backend_kind` で内訳を出せます（gem-agent の
+  呼び出しは backend を持たないので `(none)` と出ます）。
+
+有料の OpenAI 互換サービスにも値段は付けません。この道具が測るのは Vertex の請求で、
+外した呼び出しは画面に出ます。
+
+**リージョン。** Vertex はリージョンのエンドポイントを global の 1.1 倍で課金します。
+nagent が記録するのは main のプロファイルのリージョンだけで、セッションの見出しに
+書きます。main 以外のプロファイルでの Vertex の呼び出し（main がローカルのセッションの
+risk や summary の呼び出しなど）と、再開の後の呼び出しには、リージョンの記録があり
+ません。これらは global として計算し、`--summary` の `location_assumed_records`
+（`verify` では `LOC-ASSUMED`）として数えます。
 
 ### budget
 
@@ -181,8 +214,11 @@ output_per_mtok = 5.0
 2. `~/.config/gem-usage-lens/config.toml`
 3. `~/Library/Application Support/gem-usage-lens/config.toml`（macOS）
 
-すべて任意。未知のキーはエラーです。セクション: `[sources] sessions_root`、
-`[pricing.models."<id>"]`、`[budget]`。`doctor` が読み込んだファイルを表示します。
+すべて任意。未知のキーはエラーです。セクション: `[sources] sessions_root`（gem-agent の
+場所）/ `nagent_sessions_root`、`[pricing.models."<id>"]`、`[budget]`。`doctor` が読み
+込んだファイルを表示します。`nagent_sessions_root` はこの版からのキーで、古い
+`gem-usage-lens` は未知のキーとして止まります。同じ config を読むものはすべて更新して
+ください。
 
 store は macOS では `~/Library/Application Support/gem-usage-lens/usage.db`
 （それ以外は `$XDG_DATA_HOME/gem-usage-lens`）、所有者のみ読み書き可。`ingest` は
@@ -192,14 +228,25 @@ store は macOS では `~/Library/Application Support/gem-usage-lens/usage.db`
 
 | 項目 | 値 |
 |------|-----|
-| sessions root | `$GEMAGENT_STATE_DIR/sessions`、無ければ `~/.local/state/gem-agent/sessions` |
+| gem-agent の sessions root | `$GEMAGENT_STATE_DIR/sessions`、無ければ `~/.local/state/gem-agent/sessions`（`--sessions-root`、`[sources] sessions_root`） |
+| nagent の sessions root | `$NAGENT_STATE_DIR/sessions`、無ければ `~/.local/state/nagent/sessions`（`--nagent-sessions-root`、`[sources] nagent_sessions_root`） |
 | ファイル | `**/*.jsonl`（1 セッション 1 ファイル。resume は同じファイルに追記、`/clear` は新しいファイルを開く — gem-agent ADR-0071、v0.66.0） |
-| レコード | `{"kind":"usage","data":{"source","model","prompt","output","thoughts","cached","total"}}` と、ヘッダの `model` / `project` / `location` |
+| レコード | `{"kind":"usage","data":{"source","model","prompt","output","thoughts","cached","total"}}` と、ヘッダの `model` / `project` / `location`。nagent は各レコードに `purpose` / `backend` / `backend_kind` を、ヘッダに `uses` を足します |
 
-レコードは（sessions root からの相対）ファイルパス + バイトオフセットで識別するので、
-`ingest` を何度実行しても二重計上せず、GUI・`watch`・daemon が同時に取り込んでも
-安全です。書きかけの行は次回に回します。sessions root を変更すると全ファイルの
-キーが変わるので、その後は同じ transcript を二重に取り込まず `usage.db` を削除してください。
+2 つの場所を毎回読みます。存在しない場所は飛ばします。2 つの場所は重なってはなりま
+せん（同じディレクトリ、または片方がもう片方の中）。重なると 1 つのファイルを二重に
+数えるので、`ingest`・`watch`・`verify`・`doctor` はエラーにします。
+
+レコードは（それぞれの sessions root からの相対）ファイルパス + バイトオフセットで
+識別し、nagent のものには `nagent:` を前に付けます。そのため `ingest` を何度実行しても
+二重計上せず、GUI・`watch`・daemon が同時に取り込んでも安全です。書きかけの行は次回に
+回します。sessions root を変更するとそのファイルのキーが変わるので、その後は同じ
+transcript を二重に取り込まず `usage.db` を削除してください。
+
+この版より前のビルドは、1 回に 1 つの場所しか読めませんでした。nagent の場所を指して
+取り込むと、nagent の呼び出しを gem-agent のものとして保存しました。`doctor` はその行を
+セッション ID で見つけます。nagent のものとして数え直すには、`usage.db` を削除して
+取り込み直してください。
 
 gem-agent v0.55（ADR-0057、2026-08-30）以前の transcript は main ループ分しか無く `source` /
 `model` も無いので、ヘッダから補い `partial` として印を付けます。`verify` が一覧します。
@@ -208,6 +255,9 @@ gem-agent v0.55（ADR-0057、2026-08-30）以前の transcript は main ルー�
 
 `report --json`、`report --summary --json`、`budget --json`、`sessions --json`、
 `models --json`、`verify --json` は安定した機械可読出力です（GUI は前 3 つを使用）。
+各行は `non_vertex_records` / `non_vertex_tokens`（既定の範囲では 0）を持ち、summary は
+`excluded`（種類 → `{"records", "tokens"}`、外したものが無ければ `{}`）と
+`location_assumed_records` を持ちます。どれも 0 のときも書きます。
 `models --json` は `models`（モデル → 現在有効な単価）と `schedule`（モデル → 全
 期間。各期間の `from` は開始の瞬間の RFC 3339、最初の期間は `""`）を持ちます。
 時刻は秒精度の RFC 3339 です。各行に `first_record` / `last_record`（その集計単位で
@@ -227,6 +277,8 @@ make vet        # host + linux + windows
 ## ドキュメント
 
 - [RFP（設計）](docs/ja/gem-usage-lens-rfp.ja.md) · [English](docs/en/gem-usage-lens-rfp.md)
+- [ADR-0002 — nagent の記録を読む](docs/ja/adr/0002-read-nagent-transcripts.ja.md) · [English](docs/en/adr/0002-read-nagent-transcripts.md)、
+  その[詳細設計](docs/ja/nagent-support-design.ja.md) · [English](docs/en/nagent-support-design.md)
 - [gem-agent ADR-0057 — 会計レコード](https://github.com/nlink-jp/gem-agent/blob/main/docs/ja/adr/0057-usage-accounting-records.ja.md)
 
 ## ライセンス

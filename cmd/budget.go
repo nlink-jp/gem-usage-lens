@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
 	"github.com/nlink-jp/gem-usage-lens/core/budget"
 	"github.com/nlink-jp/gem-usage-lens/core/store"
 )
@@ -59,10 +60,13 @@ func runBudget(args []string) error {
 		return err
 	}
 	defer st.Close()
-	recs, err := st.Query(store.Filter{Since: w.Start.Unix(), Until: w.End.Unix() - 1})
+	all, err := st.Query(store.Filter{Since: w.Start.Unix(), Until: w.End.Unix() - 1})
 	if err != nil {
 		return err
 	}
+	// The budget watches the Vertex bill, so it always counts the Vertex scope
+	// (design §2.7): there is no budget over calls Vertex does not bill.
+	recs, _ := aggregate.Partition(all, aggregate.ScopeVertex)
 	partial := 0
 	for i := range recs {
 		if recs[i].Partial {

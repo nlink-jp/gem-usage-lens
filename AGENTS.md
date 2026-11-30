@@ -2,8 +2,9 @@
 
 ## What this is
 
-A util-series CLI that parses **gem-agent** session transcripts (Vertex AI
-Gemini) to collect token usage, price it at the Vertex AI list price,
+A util-series CLI that parses **gem-agent** and **nagent** session
+transcripts (Vertex AI Gemini) — both roots on every run, into one store
+(ADR-0002) — to collect token usage, price it at the Vertex AI list price,
 accumulate it in a durable SQLite store, and report it by day / session /
 project / model / call source, plus a calendar-month budget with a pace
 forecast. The counterpart of `claude-usage-lens`, forked from its skeleton.
@@ -35,16 +36,16 @@ Go 1.26+. No CGO, no external services, no network at runtime.
 main.go                 thin entry → cmd.Execute
 cmd/                    stdlib-flag dispatch (cmd.go), commands.go, budget.go [tested]
 core/
-  model/                UsageRecord{Key, Source, Location, Partial, Usage{Prompt,Output,Thoughts,Cached,Total}}
-  collect/              Discover, ReadHeader, ParseFrom (offset continuation, legacy fill-in) [tested]
+  model/                UsageRecord{Key, Source, Runtime, Backend, BackendKind, Location, LocationAssumed, Partial, Usage}; ResolveKind / ResolveLocation / Priced [tested]
+  collect/              Root{Name, Path, KeyPrefix, Origin} + CheckOverlap; Discover, ReadHeader, ParseFrom (offset continuation, ParseState, legacy fill-in) [tested]
   pricing/              Rates + dated Periods + Default() + VerifiedOn + Lookup(model, at) / Known [tested]
   cost/                 pure cost engine [tested]
-  aggregate/            group-by / dense / sort / Summary(+unpriced, partial) [tested]
+  aggregate/            Scope + Partition / group-by / dense / sort / Summary(+unpriced, partial, excluded, location_assumed) [tested]
   budget/               MonthWindow / Consume / Project / Build (pure) [tested]
-  store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state [tested]
+  store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state (+first_resumed) [tested]
   ingest/               collect → price → store [tested]
   config/               strict TOML: [sources] [pricing.models] [budget] [tested]
-  platform/             sessions root, config search paths, data dir, launchd [tested]
+  platform/             DefaultRoots (gem-agent, nagent), config search paths, data dir, launchd [tested]
 docs/{en,ja}/           RFP (canonical design; a dated record — its price figures are superseded by core/pricing + CHANGELOG, and its `<YYYYMMDD-HHMMSS>.jsonl` file names by gem-agent ADR-0071 UUIDs)
 ```
 
@@ -141,9 +142,30 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - **Store rows are never deleted by ingest.** History outlives the source.
   Schema changes need an entry in `store.addedColumns` (idempotent ALTER on
   every Open) — `CREATE TABLE IF NOT EXISTS` won't add columns.
-- **The dedup key is root-relative.** Changing the sessions root (flag, config
-  or `GEMAGENT_STATE_DIR`) re-keys every file and a fresh ingest would double
-  count; the documented remedy is deleting `usage.db`. A session id + offset
+- **Two roots, read every run (ADR-0002).** gem-agent's and nagent's roots are
+  resolved per runtime (flag > config > `<RUNTIME>_STATE_DIR` > default) and
+  must not overlap (`collect.CheckOverlap`, symlinks and case included) —
+  `ingest`, `watch`, `verify`, `doctor` refuse it. A missing root is skipped.
+- **Only `model.Priced(kind)` decides pricing.** Vertex, `unknown` and `""`
+  (pre-ADR-0002 rows) are priced, warned about and in the default scope;
+  everything else (`openai`, local LLMs) is stored at $0, never "unpriced",
+  never reaches the rate lookup (whose `google/` stripping would otherwise
+  price a local `google/gemma-…`), and is reported in `excluded` /
+  `non_vertex_*`. `budget` always uses the Vertex scope.
+- **nagent's region is main's only.** The header's `location` is the main
+  profile's and is not rewritten on resume, so `ResolveLocation` uses it only
+  for main's backend before the first `resumed` record; otherwise the call is
+  priced global and `LocationAssumed`. The first resume's offset is stored in
+  `ingest_state.first_resumed` because an incremental pass cannot see bytes an
+  earlier pass read; nagent files with an unknown state are scanned once.
+  nlink-jp/nagent#1 proposes a per-record `location`, which is read first.
+- **The dedup key is root-relative.** nagent's keys carry `nagent:`;
+  gem-agent's keep the old form (files under gem-agent's root whose names
+  start with `nagent:` are not read). Changing a sessions root (flag, config
+  or the state-dir variable) re-keys its files and a fresh ingest would double
+  count; the documented remedy is deleting `usage.db`. Rows ingested as
+  gem-agent's from nagent's root by a pre-ADR-0002 build are found by `doctor`
+  (session-ID match). A session id + offset
   key would be root-independent, but ids written before gem-agent v0.66.0
   (timestamp form) are only unique per project dir; UUIDs (ADR-0071) are.
 - **A session id says nothing about time since gem-agent v0.66.0** (UUID v4,

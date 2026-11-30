@@ -72,7 +72,7 @@ func versionLine(version string) string {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `gem-usage-lens — collect token usage & cost from gem-agent session transcripts
+	fmt.Fprint(w, `gem-usage-lens — collect token usage & Vertex cost from gem-agent and nagent session transcripts
 
 Usage:
   gem-usage-lens <command> [flags]
@@ -80,12 +80,12 @@ Usage:
 Commands:
   ingest     Incrementally load new/appended transcript records into the durable store
   reprice    Recompute stored costs after a rate-table change
-  report     Aggregate stored usage by day / session / project / model / source
+  report     Aggregate stored usage by day / session / project / model / source / runtime / backend
   budget     Show the calendar-month budget state (used, remaining, pace)
   sessions   List sessions with tokens and cost
   models     Show the rate table (with its verification date) and config overrides
   verify     Check transcript accounting (prompt + output + thoughts == total) and report partial files
-  doctor     Diagnose the resolved sessions root / store / config paths
+  doctor     Diagnose the resolved sessions roots / store / config paths
   watch      Poll and ingest continuously, printing live cost deltas
   daemon     Install/uninstall/status a periodic-ingest service (macOS launchd)
   version    Print the version

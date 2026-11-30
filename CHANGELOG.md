@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **nagent's transcripts are read** beside gem-agent's, into the same store
+  (ADR-0002), so a month in which both were used has one budget — as it has
+  one Vertex bill. nagent's root is `$NAGENT_STATE_DIR/sessions`, else
+  `~/.local/state/nagent/sessions`; override it with `--nagent-sessions-root`
+  or `[sources] nagent_sessions_root`. Both roots are read on every run, a
+  missing one is skipped, and overlapping roots are refused. nagent's record
+  keys start with `nagent:`; gem-agent's keep their form, so an existing
+  `usage.db` keeps working without a rebuild.
+- **Only Vertex calls are priced.** A nagent use on an OpenAI-compatible
+  server (`kind = "openai"`, usually a local LLM) is counted but never priced,
+  never warned about as unpriced, and never given a Vertex price — not even a
+  `google/gemma-…` id that would match one with `google/` stripped.
+  `report`, `sessions`, `watch` and `budget` count Vertex calls by default
+  and always print what they left out; `--backend-kind openai|all` (report,
+  sessions, watch) shows the others with a `NON-VERTEX` column and `n/a` cost.
+  `budget` always measures the Vertex calls.
+- **Regions per call.** nagent records only the main profile's region, so a
+  Vertex call on another profile, or after a resume, is priced as global and
+  counted as `location_assumed_records` (`LOC-ASSUMED` in `verify`).
+- JSON: rows carry `non_vertex_records` / `non_vertex_tokens`; the summary
+  carries `excluded` (kind → records and tokens, `{}` when empty) and
+  `location_assumed_records`. All are written even at zero; existing keys are
+  unchanged.
+- `--group-by runtime`, `backend` and `backend_kind`.
+- `verify` reads both roots and fails only when neither holds a transcript;
+  `doctor` shows both roots with where each came from, overlapping roots, and
+  rows a previous build stored as gem-agent's from nagent's root.
+- `librarian` is a known call source.
+
+### Changed
+
+- `nagent_sessions_root` is a new config key: a `gem-usage-lens` older than
+  this version stops on it as unknown. Update every copy that reads the same
+  config (the GUI bundles its own CLI).
+
 ## [0.2.5] - 2026-11-19
 
 ### Added

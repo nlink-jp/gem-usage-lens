@@ -4,10 +4,11 @@
 
 ## Project overview
 
-util-series CLI that parses gem-agent session transcripts
-(`~/.local/state/gem-agent/sessions/**/*.jsonl`, one `usage` record per model
-call per gem-agent ADR-0057) to collect token usage and compute a Vertex AI
-**list-price-equivalent** cost. Usage is accumulated in a durable SQLite store
+util-series CLI that parses gem-agent and nagent session transcripts
+(`~/.local/state/{gem-agent,nagent}/sessions/**/*.jsonl`, one `usage` record per
+model call per gem-agent ADR-0057; both roots into one store per ADR-0002) to
+collect token usage and compute a Vertex AI **list-price-equivalent** cost for
+the Vertex calls (other backends are counted, never priced). Usage is accumulated in a durable SQLite store
 and reported by day / session / project / model / call source, with a
 calendar-month budget and pace forecast. The GUI (`gem-usage-lens-gui`) is a
 thin front-end over this CLI's `--json`.
