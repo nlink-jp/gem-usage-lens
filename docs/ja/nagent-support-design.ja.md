@@ -5,6 +5,7 @@
 | 状態 | 承認済み（2026-11-30） |
 | 日付 | 2026-11-30 |
 | 概念設計 | [ADR-0002](adr/0002-read-nagent-transcripts.ja.md)（決定と代替案。この文書はそれを変えない） |
+| 改訂 | 2026-11-30、実装の独立検証が見つけた設計の穴 4 件を、利用者の判断で埋めた（§5） |
 | 対象 | gem-usage-lens の CLI。GUI は別のリポで、JSON の契約だけを決める（ADR-0002 決定 7） |
 
 ADR-029 §5 により、公開済みの道具の変更は ADR で設計する。この文書は ADR-0002 を
@@ -216,18 +217,29 @@ ADR-0002 の各決定は、次の部品に当たる。
   - 表は、範囲が `vertex` でなければ NON-VERTEX の列を足す。
     `Records == NonVertexRecords` の行は COST を `n/a` と出す。
   - `excluded` が空でなければ、表の下に `excluded: openai N calls, X tokens` の形で
-    1 行出す。
-- **`sessions`・`watch`**：`--backend-kind` を足し、`in` で数える。`watch` の合計も
-  同じ。
+    1 行出す。範囲が `vertex` なら「Vertex の費用に入らない」と添え、それ以外の範囲
+    では「`--backend-kind` の範囲の外」と添える（外れたのが Vertex のこともある）。
+    全行が Vertex 以外なら、TOTAL の行の COST も `n/a` と出す。
+  - `--compare` は、今と前の期間それぞれの外した分を、表の下に 1 行ずつ出す。JSON の
+    各期間（`current`・`previous`）に `excluded`（決定 5 の形、空なら `{}`）を足す
+    （§5 の 2）。
+- **`sessions`・`watch`**：`--backend-kind` を足し、`in` で数える。`watch` の合計と
+  件数、`+N rec` の N も `in` で数える。`watch` は、外した分があれば baseline と
+  差分の行にその件数を添える（§5 の 1）。
 - **`budget`**：常に `vertex` の範囲で数える。フラグは足さない。
   - **ADR に無い決め**：予算は Vertex の請求に対する監視なので、範囲を変える意味が
     ない。課金されないトークンの予算を作れる口を開けない。
+  - 外した分を、表では 1 行で、`budget --json` では `excluded`（決定 5 の形、空なら
+    `{}`、常に書く）で出す（§5 の 1）。GUI は未知のキーを無視するので、古い GUI も
+    壊れない。
 - **`ingest`**：2 つの場所を読む。出力に場所ごとの `files scanned` と、
   `SkippedFiles` を足す。
 - **`verify`**：2 つの場所を読む。
   - 行に `runtime`・`kind_unknown`・`location_assumed` を足す。表の列は
     RUNTIME・KIND-UNKNOWN・LOC-ASSUMED。
-  - エラーにするのは、両方の場所に transcript が 1 件も無いときだけ。
+  - エラーにするのは、読んだ transcript が 1 件も無いときだけ。`nagent:` で始まるため
+    読み飛ばしたファイルは、表には `skipped: key prefix` として出すが、件数には
+    数えない（§5 の 4）。
   - 説明の文に LOC-ASSUMED と KIND-UNKNOWN の意味を足す。LOC-ASSUMED は失敗ではない
     ので終了コードは変えない。
 - **`doctor`**：
@@ -236,7 +248,10 @@ ADR-0002 の各決定は、次の部品に当たる。
   - 重なりがあれば `[OVERLAP]`。
   - gem-agent の場所の下で、`nagent:` で始まるために読み飛ばしたファイルがあれば、
     その件数を `[note   ]` として出す（ADR-0002 決定 2）。
-  - §2.4 の取り込み違いを見つけたら `[note   ]` として出す。
+  - §2.4 の取り込み違いを見つけたら `[note   ]` として出す。store は読み取り専用で
+    開き、移行も書き込みもしない。`runtime` の列が無い（この版より前の形の）store では、
+    全行を gem-agent のものとして数える。store を開けない・数えられないときは、
+    「調べられなかった」と `[note   ]` で出す（§5 の 3）。
 - **ヘルプ**：1 行目を「gem-agent と nagent の transcript から」に変える。
 
 ### 2.8 エラーと入力の扱い
@@ -267,6 +282,7 @@ ADR-0002 の各決定は、次の部品に当たる。
 | cost・ingest | 追記の無いファイルを 2 回取り込んでも、走査は 1 回だけ（結果が保存される）。重なりがあれば `ingest` がエラーになる。片方の場所の `Discover` の失敗が `RootErrors` に残り、もう片方は取り込まれる。kind=openai が 0 で、未価格の警告に入らない。`google/gemma-…` を Vertex の単価で載せた合成の表でも、kind=openai には付かない。kind=unknown で表に無いモデルは警告される | 合成の表 |
 | ingest（reprice） | Vertex 以外の行は 0 のままで、変化は 0 件。保存した `location` で 1.1 倍が掛かる。`location_assumed` の行は global のまま計算され、印も変わらない | 単価表の定数からの手計算 |
 | aggregate | `Partition` の 3 つの範囲。`all` の範囲でも kind=openai が `unpriced_*` に出ない（`Unpriced`）。混ざった行の `cost_usd` と `non_vertex_*`。`excluded` が空で `{}`、`location_assumed_records` が 0 でも JSON に出る。`--group-by backend` で前からある行が `(none)` | JSON の文字列の照合 |
+| cmd（§5） | `budget --json` の `excluded`（空でも `{}`）と表の 1 行。`watch` の `+N rec` と件数が範囲に従い、外した件数を添える。`--compare` の両方の期間の `excluded`。`doctor` が store を書き換えない（移行の前の形の DB で、開いた後も列が増えていない）・開けないときに「調べられなかった」と出す。読み飛ばしたファイルしか無いときに `verify` が失敗する。全行が Vertex 以外の表の TOTAL が `n/a`。`--backend-kind openai` の外した分の文 | コマンドの出力と DB の列 |
 | cmd | `--backend-kind` の未知の値がエラーになる。`report --compare` の前の期間にも範囲が当たる。`verify` が、片方の場所が空なら通り、両方が空ならエラーになる。`doctor` の `[OVERLAP]`、読み飛ばしたファイルの件数、取り込み違いの知らせ。`budget` が範囲外の記録を数えない | コマンドの出力 |
 
 ## 4. 開発計画
@@ -312,3 +328,18 @@ ADR-0002 の各決定は、次の部品に当たる。
 すべて、食い違いなく実装に落としているか」を 1 回だけ問う。設計の外の指摘は、
 設計変更の要求として利用者に出す。実装の検証は「この文書どおりか」を、リリースの
 前に 1 回と、直した差分に 1 回行う。
+
+## 5. 実装の検証の後の変更（2026-11-30、利用者の判断）
+
+実装の独立検証（段 2-9）が、設計が決めていなかった 4 点を見つけた。どれも ADR-0002
+の決定を変えず、その実装の仕方を決めるものである。
+
+1. **`budget` と `watch` も外した分を出す。** 決定 5 は「外したものは必ず数えて出す」
+   としているが、この設計は `report`・`--summary`・`sessions` でしか出していなかった
+   （README は出すと書いていた）。§2.7 のとおり出す。
+2. **`--compare` は両方の期間の外した分を出す。** §2.7 のとおり。
+3. **`doctor` は store を読み取り専用で開く。** 調べるために利用者の DB に移行や WAL の
+   書き込みを起こさない。調べられなかったことと、該当が無いことを分けて出す。§2.4・
+   §2.7 のとおり。
+4. **`verify` は読んだ transcript だけを数える。** 読み飛ばしたファイルしか無い場所で
+   成功しないようにする。§2.7 のとおり。

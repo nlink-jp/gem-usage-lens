@@ -5,6 +5,7 @@
 | Status | Approved (2026-11-30) |
 | Date | 2026-11-30 |
 | Conceptual design | [ADR-0002](adr/0002-read-nagent-transcripts.md) (decisions and alternatives; this document does not change them) |
+| Revision | 2026-11-30: four gaps found by the independent implementation pass, filled by the author's decision (§5) |
 | Scope | The gem-usage-lens CLI. The GUI is a separate repository; only its JSON contract is set here (ADR-0002 decision 7) |
 
 Under ADR-029 §5 a change to a published tool is designed in an ADR. This
@@ -223,18 +224,30 @@ Pure functions in `core/model`. Their inputs are the record, the header,
   - Tables add a NON-VERTEX column when the scope is not `vertex`. A row with
     `Records == NonVertexRecords` shows COST as `n/a`.
   - When `excluded` is non-empty, one line follows the table, in the form
-    `excluded: openai N calls, X tokens`.
-- **`sessions` and `watch`**: gain `--backend-kind` and count `in`. `watch`'s total
-  does the same.
+    `excluded: openai N calls, X tokens`. In the `vertex` scope it adds "not in
+    the Vertex cost"; in another scope, "outside --backend-kind" (what was left out
+    may be Vertex). When every row is non-Vertex, the TOTAL row's COST is `n/a`
+    too.
+  - `--compare` prints, under the table, one line each for what the current and
+    the previous period left out, and adds `excluded` (decision 5's shape, `{}`
+    when empty) to each period in JSON (`current`, `previous`) (§5 item 2).
+- **`sessions` and `watch`**: gain `--backend-kind` and count `in`. `watch`'s total,
+  its count and the N of `+N rec` count `in` too, and its baseline and delta lines
+  add the left-out count when there is one (§5 item 1).
 - **`budget`**: always measures the `vertex` scope; no flag is added.
   - **Not in the ADR**: the budget watches the Vertex bill, so changing its scope
     has no meaning. It does not open a way to set a budget over unbilled tokens.
+  - What was left out is shown in one line in the table and as `excluded` in
+    `budget --json` (decision 5's shape, `{}` when empty, always written) (§5
+    item 1). The GUI ignores unknown keys, so an older GUI does not break.
 - **`ingest`**: reads both roots. Its output adds `files scanned` per root and
   `SkippedFiles`.
 - **`verify`**: reads both roots.
   - Rows gain `runtime`, `kind_unknown` and `location_assumed`; the table gains
     RUNTIME, KIND-UNKNOWN and LOC-ASSUMED.
-  - It fails only when neither root has a transcript.
+  - It fails only when it read no transcript at all. Files skipped because they
+    start with `nagent:` are listed in the table as `skipped: key prefix` but not
+    counted (§5 item 4).
   - The explanation lines add what LOC-ASSUMED and KIND-UNKNOWN mean.
     LOC-ASSUMED is not a failure and does not change the exit code.
 - **`doctor`**:
@@ -243,7 +256,10 @@ Pure functions in `core/model`. Their inputs are the record, the header,
   - An overlap is shown as `[OVERLAP]`.
   - Files under the gem-agent root skipped because they start with `nagent:` are
     counted in a `[note   ]` (ADR-0002 decision 2).
-  - A mis-ingest found by §2.4 is shown as a `[note   ]`.
+  - A mis-ingest found by §2.4 is shown as a `[note   ]`. The store is opened
+    read-only: no migration, no write. In a store of the shape before this version
+    (no `runtime` column) every row counts as gem-agent's. When the store cannot be
+    opened or counted, a `[note   ]` says it could not be checked (§5 item 3).
 - **Help**: the first line says "from gem-agent and nagent transcripts".
 
 ### 2.8 Errors and inputs
@@ -275,6 +291,7 @@ repository.
 | cost and ingest | Ingesting a file with nothing appended twice scans it once (the result is stored); `ingest` fails on overlapping roots; a failed `Discover` on one root is kept in `RootErrors` while the other is ingested; kind=openai is 0 and not in the unpriced warning; with a synthetic table that lists `google/gemma-…` at a Vertex price, kind=openai still gets none; kind=unknown with a model absent from the table is warned about | A synthetic table |
 | ingest (reprice) | Non-Vertex rows stay at 0 and 0 rows change; the stored `location` applies the 1.1×; `location_assumed` rows are priced as global and keep their mark | Hand computation from the table's constants |
 | aggregate | `Partition` for the three scopes; kind=openai never appears in `unpriced_*` even in the `all` scope (`Unpriced`); `cost_usd` and `non_vertex_*` for a mixed row; `excluded` as `{}` when empty and `location_assumed_records` at 0 both present in JSON; `--group-by backend` shows existing rows as `(none)` | String comparison of the JSON |
+| cmd (§5) | `excluded` in `budget --json` (`{}` when empty) and its table line; `watch`'s `+N rec` and count follow the scope and add the left-out count; `excluded` for both periods of `--compare`; `doctor` does not change the store (a pre-migration DB has no new columns after it) and says when it could not check; `verify` fails when only skipped files exist; the TOTAL of an all-non-Vertex table is `n/a`; the left-out line under `--backend-kind openai` | Command output and the DB's columns |
 | cmd | An unknown `--backend-kind` value fails; the previous period of `report --compare` gets the scope too; `verify` passes with one root empty and fails with both empty; `doctor`'s `[OVERLAP]`, skipped-file count and mis-ingest note; `budget` does not count out-of-scope records | The commands' output |
 
 ## 4. Development plan
@@ -323,3 +340,20 @@ nlink-jp/gem-usage-lens-gui#1.
 without contradicting it?". A finding outside the design goes to the author as a
 design change request. The implementation pass asks "does the code follow this
 document?", once before release and once over the fix diff.
+
+## 5. Changes after the implementation pass (2026-11-30, the author's decision)
+
+The independent implementation pass (step 2-9) found four points this design had
+left open. None changes a decision of ADR-0002; each decides how one is carried
+out.
+
+1. **`budget` and `watch` also show what was left out.** Decision 5 says what is
+   left out is always counted and shown, but this design showed it only in
+   `report`, `--summary` and `sessions` (the README said otherwise). Shown as in
+   §2.7.
+2. **`--compare` shows what each period left out.** As in §2.7.
+3. **`doctor` opens the store read-only.** Checking does not migrate the user's DB
+   or write its WAL. Not being able to check is reported apart from finding
+   nothing. As in §2.4 and §2.7.
+4. **`verify` counts only the transcripts it read.** A root holding only skipped
+   files does not pass. As in §2.7.
