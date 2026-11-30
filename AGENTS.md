@@ -151,7 +151,12 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   everything else (`openai`, local LLMs) is stored at $0, never "unpriced",
   never reaches the rate lookup (whose `google/` stripping would otherwise
   price a local `google/gemma-…`), and is reported in `excluded` /
-  `non_vertex_*`. `budget` always uses the Vertex scope.
+  `non_vertex_*`. `budget` always uses the Vertex scope. What a scope leaves
+  out is always shown (design §5): `excluded` in the summary, `budget --json`
+  and each `--compare` period, a line under tables, a suffix on `watch` lines.
+- **`doctor` never writes the store.** It counts mis-ingested rows through
+  `store.CountGemAgentRowsBySessionReadOnly` (`mode=ro`, no migration), and
+  says when it could not read the store rather than reporting none.
 - **nagent's region is main's only.** The header's `location` is the main
   profile's and is not rewritten on resume, so `ResolveLocation` uses it only
   for main's backend before the first `resumed` record; otherwise the call is
@@ -186,7 +191,10 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - **JSON contract with gem-usage-lens-gui**: `Row` (report), `Summary`
   (report --summary), `budget.Status`. Change these in lockstep with the
   GUI's `Models.swift`. Adding a key is additive (Swift `Codable` ignores
-  unknown keys); renaming or removing one is not.
+  unknown keys); renaming or removing one is not. ADR-0002 added
+  `non_vertex_records` / `non_vertex_tokens` (Row), `excluded` /
+  `location_assumed_records` (Summary) and `excluded` (budget.Status), all
+  written always (nlink-jp/gem-usage-lens-gui#1).
 
 ## Testing strategy
 
