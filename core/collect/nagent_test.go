@@ -1,6 +1,9 @@
 package collect
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +192,34 @@ func appendTo(t *testing.T, path, s string) {
 	defer f.Close()
 	if _, err := f.WriteString(s); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// failingReader serves data until fail bytes have been read, then errors.
+type failingReader struct {
+	*bytes.Reader
+	fail int64
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	pos, _ := f.Seek(0, io.SeekCurrent)
+	if pos >= f.fail {
+		return 0, errors.New("disk read failed")
+	}
+	if rem := f.fail - pos; int64(len(p)) > rem {
+		p = p[:rem]
+	}
+	return f.Reader.Read(p)
+}
+
+func TestScanFirstResumedReportsAReadError(t *testing.T) {
+	data := nagentVertexMainHead + nagentVertexMainAfter + nagentResumed
+	r := &failingReader{Reader: bytes.NewReader([]byte(data)), fail: int64(len(nagentVertexMainHead))}
+	if _, err := scanFirstResumed(r, int64(len(data))); err == nil {
+		t.Fatal("a read error before the limit must not be taken for \"no resume\"")
+	}
+	ok := &failingReader{Reader: bytes.NewReader([]byte(data)), fail: int64(len(data)) + 1}
+	if got, err := scanFirstResumed(ok, int64(len(data))); err != nil || got != int64(len(nagentVertexMainHead+nagentVertexMainAfter)) {
+		t.Fatalf("%d %v", got, err)
 	}
 }

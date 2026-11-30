@@ -242,8 +242,13 @@ func scanFirstResumed(r io.ReadSeeker, limit int64) (int64, error) {
 	var pos int64
 	for pos < limit {
 		line, err := br.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			return -1, nil // the end before limit: nothing more to find
+		}
 		if err != nil {
-			return -1, nil // EOF before limit: nothing more to find
+			// A failed read is not "no resume": storing that would pin the
+			// answer for good. The file is skipped this pass (design §2.2).
+			return -1, err
 		}
 		start := pos
 		pos += int64(len(line))
