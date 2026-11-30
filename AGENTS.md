@@ -182,4 +182,7 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - ADR-0001 effective-dated prices:
   [en](docs/en/adr/0001-effective-dated-pricing.md) /
   [ja](docs/ja/adr/0001-effective-dated-pricing.ja.md)
+- ADR-0002 reading nagent's transcripts:
+  [en](docs/en/adr/0002-read-nagent-transcripts.md) /
+  [ja](docs/ja/adr/0002-read-nagent-transcripts.ja.md)
 - gem-agent ADR-0057 (accounting records) and ADR-0022 (`GEMAGENT_STATE_DIR`)

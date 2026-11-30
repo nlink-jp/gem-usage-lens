@@ -57,6 +57,9 @@ make vet        # host + GOOS=windows + GOOS=linux
 - ADR-0001 effective-dated prices:
   [`docs/en/adr/0001-effective-dated-pricing.md`](docs/en/adr/0001-effective-dated-pricing.md) /
   [`docs/ja/adr/0001-effective-dated-pricing.ja.md`](docs/ja/adr/0001-effective-dated-pricing.ja.md)
+- ADR-0002 reading nagent's transcripts:
+  [`docs/en/adr/0002-read-nagent-transcripts.md`](docs/en/adr/0002-read-nagent-transcripts.md) /
+  [`docs/ja/adr/0002-read-nagent-transcripts.ja.md`](docs/ja/adr/0002-read-nagent-transcripts.ja.md)
 
 The RFPs are a dated record (2026-09-02). Their price figures — including
 "Vertex grounding is $35 per 1,000" — are superseded; `core/pricing/table.go`
