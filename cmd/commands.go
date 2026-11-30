@@ -419,14 +419,15 @@ func runReport(args []string) error {
 			end = now.Unix()
 		}
 		span := end - sinceU
-		prev, _, err := load(sinceU-span, sinceU)
+		prev, prevExcluded, err := load(sinceU-span, sinceU)
 		if err != nil {
 			return err
 		}
+		cmp := buildComparison(recs, prev, excluded, prevExcluded)
 		if *asJSON {
-			return printJSON(buildComparison(recs, prev))
+			return printJSON(cmp)
 		}
-		printComparison(os.Stdout, recs, prev)
+		printComparison(os.Stdout, cmp, scope)
 		return nil
 
 	case *summary:
@@ -587,10 +588,13 @@ type periodTotals struct {
 	ThoughtsTokens int64   `json:"thoughts_tokens"`
 	CachedTokens   int64   `json:"cached_tokens"`
 	CostUSD        float64 `json:"cost_usd"`
+	// Excluded is what the scope left out of the period, per kind; {} when
+	// nothing was (design §5 item 2).
+	Excluded map[string]aggregate.KindCount `json:"excluded"`
 }
 
-func totalsOf(recs []model.PricedRecord) periodTotals {
-	var t periodTotals
+func totalsOf(recs, out []model.PricedRecord) periodTotals {
+	t := periodTotals{Excluded: aggregate.Excluded(out)}
 	for _, r := range recs {
 		t.Records++
 		t.PromptTokens += r.Usage.Prompt
@@ -607,12 +611,12 @@ type comparison struct {
 	Previous periodTotals `json:"previous"`
 }
 
-func buildComparison(cur, prev []model.PricedRecord) comparison {
-	return comparison{Current: totalsOf(cur), Previous: totalsOf(prev)}
+func buildComparison(cur, prev, curOut, prevOut []model.PricedRecord) comparison {
+	return comparison{Current: totalsOf(cur, curOut), Previous: totalsOf(prev, prevOut)}
 }
 
-func printComparison(w io.Writer, cur, prev []model.PricedRecord) {
-	c, p := totalsOf(cur), totalsOf(prev)
+func printComparison(w io.Writer, cmp comparison, scope aggregate.Scope) {
+	c, p := cmp.Current, cmp.Previous
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "METRIC\tCURRENT\tPREVIOUS\tDELTA\tDELTA%")
 	row := func(name string, cur, prev float64, money bool) {
@@ -634,6 +638,15 @@ func printComparison(w io.Writer, cur, prev []model.PricedRecord) {
 	row("cached", float64(c.CachedTokens), float64(p.CachedTokens), false)
 	row("records", float64(c.Records), float64(p.Records), false)
 	tw.Flush()
+	for _, period := range []struct {
+		name string
+		ex   map[string]aggregate.KindCount
+	}{{"current", c.Excluded}, {"previous", p.Excluded}} {
+		if len(period.ex) > 0 {
+			fmt.Fprintf(w, "%s period ", period.name)
+			printExcluded(w, period.ex, scope)
+		}
+	}
 	fmt.Fprintln(w, "\ncurrent vs. the preceding equal-length period. "+notionalNote)
 }
 
@@ -939,13 +952,13 @@ func runVerify(args []string) error {
 			return fmt.Errorf("%s sessions root: %w", root.Name, err)
 		}
 		for _, path := range files {
-			fileCount++
 			row := verifyRow{Session: collect.SessionID(path), Runtime: root.Name, Path: path}
 			if root.Skips(path) {
 				row.NotRead = "skipped: key prefix" // named like nagent's keys (design §2.2)
 				rows = append(rows, row)
 				continue
 			}
+			fileCount++ // only the transcripts read count (design §5 item 4)
 			hdr, err := collect.ReadHeader(path)
 			if err == nil {
 				row.HeaderFound = hdr.Found
@@ -976,19 +989,24 @@ func runVerify(args []string) error {
 			rows = append(rows, row)
 		}
 	}
-	// One empty root is a machine that runs one runtime; both empty is a
-	// misconfiguration (ADR-0002 decision 1).
+	// One empty root is a machine that runs one runtime; nothing read at all
+	// is a misconfiguration (ADR-0002 decision 1; design §5 item 4). It fails
+	// after the output, so a skipped file is still listed.
+	var nothingRead error
 	if fileCount == 0 {
-		return fmt.Errorf("no transcripts found under %s or %s (run gem-agent or nagent first, or point --sessions-root / --nagent-sessions-root at their sessions dirs)", roots[0].Path, roots[1].Path)
+		nothingRead = fmt.Errorf("no transcripts found under %s or %s (run gem-agent or nagent first, or point --sessions-root / --nagent-sessions-root at their sessions dirs)", roots[0].Path, roots[1].Path)
 	}
 	if *asJSON {
-		return printJSON(map[string]any{
+		if err := printJSON(map[string]any{
 			"files":          rows,
 			"total_files":    fileCount,
 			"partial_files":  partialFiles,
 			"mismatch_files": mismatchFiles,
 			"totals":         totals,
-		})
+		}); err != nil {
+			return err
+		}
+		return nothingRead
 	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -1022,7 +1040,7 @@ func runVerify(args []string) error {
 	if totals.ChecksumMismatch > 0 {
 		return fmt.Errorf("%d record(s) failed the accounting checksum", totals.ChecksumMismatch)
 	}
-	return nil
+	return nothingRead
 }
 
 func orDash(s string) string {
@@ -1066,33 +1084,28 @@ func runWatch(args []string) error {
 	defer st.Close()
 	tbl := pricingTable(cfg)
 
-	tick := func() (newRecs, count int, total float64, err error) {
+	tick := func() (watchState, error) {
 		res, err := ingest.Run(st, roots, tbl, host)
 		if err != nil {
-			return 0, 0, 0, err
+			return watchState{}, err
 		}
 		if err := rootErrors(res.RootErrors); err != nil {
 			fmt.Fprintf(os.Stderr, "ingest: %v\n", err)
 		}
 		all, err := st.Query(store.Filter{})
 		if err != nil {
-			return 0, 0, 0, err
+			return watchState{}, err
 		}
-		recs, _ := aggregate.Partition(all, scope)
-		for _, r := range recs {
-			total += r.Cost.ListPriceUSD
-		}
-		return res.NewRecords, len(recs), total, nil
+		return measureWatch(all, scope), nil
 	}
 	stamp := func() string { return time.Now().Format("15:04:05") }
 
 	fmt.Printf("watching %s and %s (interval %s, Ctrl-C to stop) → %s\n", roots[0].Path, roots[1].Path, interval, dbPath)
-	_, count, total, err := tick()
+	prev, err := tick()
 	if err != nil {
 		return err
 	}
-	fmt.Printf("[%s] baseline: %d records, total $%.2f\n", stamp(), count, total)
-	prevTotal := total
+	fmt.Printf("[%s] %s\n", stamp(), watchBaseline(prev))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -1105,17 +1118,73 @@ func runWatch(args []string) error {
 			fmt.Println("\nstopped.")
 			return nil
 		case <-ticker.C:
-			n, count, total, err := tick()
+			cur, err := tick()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "ingest error: %v\n", err)
 				continue
 			}
-			if n > 0 {
-				fmt.Printf("[%s] +%d rec (Δ$%.2f)   now: %d rec / $%.2f\n", stamp(), n, total-prevTotal, count, total)
-				prevTotal = total
+			if line, ok := watchDelta(prev, cur); ok {
+				fmt.Printf("[%s] %s\n", stamp(), line)
+				prev = cur
 			}
 		}
 	}
+}
+
+// watchState is what one watch tick measures: the in-scope records and cost,
+// and what the scope left out (design §2.7, §5 item 1).
+type watchState struct {
+	Count    int
+	Total    float64
+	Excluded map[string]aggregate.KindCount
+}
+
+func measureWatch(all []model.PricedRecord, scope aggregate.Scope) watchState {
+	in, out := aggregate.Partition(all, scope)
+	st := watchState{Count: len(in), Excluded: aggregate.Excluded(out)}
+	for _, r := range in {
+		st.Total += r.Cost.ListPriceUSD
+	}
+	return st
+}
+
+func watchBaseline(s watchState) string {
+	return fmt.Sprintf("baseline: %d records, total $%.2f%s", s.Count, s.Total, excludedSuffix(s.Excluded))
+}
+
+// watchDelta is the line for a tick that added records in scope or out of it;
+// the count it reports is the in-scope one, the same scope as the total.
+func watchDelta(prev, cur watchState) (string, bool) {
+	n := cur.Count - prev.Count
+	if n <= 0 && excludedRecords(cur.Excluded) == excludedRecords(prev.Excluded) {
+		return "", false
+	}
+	return fmt.Sprintf("+%d rec (Δ$%.2f)   now: %d rec / $%.2f%s", n, cur.Total-prev.Total, cur.Count, cur.Total, excludedSuffix(cur.Excluded)), true
+}
+
+func excludedRecords(ex map[string]aggregate.KindCount) int {
+	n := 0
+	for _, c := range ex {
+		n += c.Records
+	}
+	return n
+}
+
+// excludedSuffix names, per kind, the records the scope left out.
+func excludedSuffix(ex map[string]aggregate.KindCount) string {
+	if len(ex) == 0 {
+		return ""
+	}
+	kinds := make([]string, 0, len(ex))
+	for k := range ex {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	parts := make([]string, len(kinds))
+	for i, k := range kinds {
+		parts[i] = fmt.Sprintf("%s %d", k, ex[k].Records)
+	}
+	return "   (excluded: " + strings.Join(parts, ", ") + ")"
 }
 
 // --- daemon (register periodic ingest with the OS scheduler) ---
@@ -1254,9 +1323,8 @@ func runDoctor(args []string) error {
 		fmt.Printf("  [OVERLAP] %v\n", overlap)
 	}
 	fmt.Printf("\ndata:   %s\n", data)
-	if n := misIngested(filepath.Join(data, "usage.db"), nagentIDs); n > 0 {
-		fmt.Printf("  [note   ] %d row(s) stored as gem-agent's belong to nagent sessions — ingested by a build that read one root at a time.\n", n)
-		fmt.Println("           They are priced as Vertex. To count them as nagent's, delete usage.db and ingest again.")
+	if line := misIngestNote(filepath.Join(data, "usage.db"), nagentIDs); line != "" {
+		fmt.Println(line)
 	}
 	fmt.Println("\n(the roots are overridable via config [sources] sessions_root / nagent_sessions_root and --sessions-root / --nagent-sessions-root)")
 
@@ -1266,20 +1334,23 @@ func runDoctor(args []string) error {
 	return overlap
 }
 
-// misIngested counts the gem-agent rows whose session ID is a nagent
-// transcript's (ADR-0002 decision 3, as revised). An absent store is not
-// created just to be asked.
-func misIngested(dbPath string, nagentIDs []string) int {
+// misIngestNote reports the gem-agent rows whose session ID is a nagent
+// transcript's (ADR-0002 decision 3, as revised). The store is read, never
+// opened for writing: asking does not migrate it (design §5 item 3). Not being
+// able to ask is said, not taken for "none"; an absent store is not created.
+func misIngestNote(dbPath string, nagentIDs []string) string {
 	if len(nagentIDs) == 0 || !fileExists(dbPath) {
-		return 0
+		return ""
 	}
-	st, err := store.Open(dbPath)
+	n, err := store.CountGemAgentRowsBySessionReadOnly(dbPath, nagentIDs)
 	if err != nil {
-		return 0
+		return "  [note   ] could not check the store for nagent rows stored as gem-agent's: " + err.Error()
 	}
-	defer st.Close()
-	n, _ := st.CountGemAgentRowsBySession(nagentIDs)
-	return n
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("  [note   ] %d row(s) stored as gem-agent's belong to nagent sessions — ingested by a build that read one root at a time.\n", n) +
+		"           They are priced as Vertex. To count them as nagent's, delete usage.db and ingest again."
 }
 
 // reportRoot prints one sessions root: its state, the path, where the path

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -360,5 +361,65 @@ func TestCountGemAgentRowsBySessionSeesPreMigrationRows(t *testing.T) {
 	defer st.Close()
 	if n, err := st.CountGemAgentRowsBySession([]string{"u1"}); err != nil || n != 2 {
 		t.Fatalf("pre-migration rows (runtime NULL) are gem-agent's: %d %v", n, err)
+	}
+}
+
+// doctor asks through a read-only connection: a pre-migration store gains no
+// column from being asked, its rows count as gem-agent's, and a path with a
+// space (macOS's "Application Support") opens (design §5 item 3).
+func TestCountGemAgentRowsBySessionReadOnly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Application Support")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "usage.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `PRAGMA journal_mode=WAL;
+	 CREATE TABLE usage_records (record_key TEXT PRIMARY KEY, ts INTEGER, host TEXT, session_id TEXT,
+	 project TEXT, model TEXT, source TEXT, location TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
+	 thoughts_tokens INTEGER, cached_tokens INTEGER, total_tokens INTEGER, checksum_ok INTEGER, partial INTEGER,
+	 cost_usd REAL, ingested_at INTEGER, tool_prompt_tokens INTEGER);
+	 INSERT INTO usage_records VALUES ('projects/x/u1.jsonl@1', 1, 'h', 'u1', '/p', 'm', 'main', '', 1, 0, 0, 0, 1, 1, 0, 0, 1, 0);
+	 INSERT INTO usage_records VALUES ('projects/y/g.jsonl@1', 1, 'h', 'g', '/p', 'm', 'main', '', 1, 0, 0, 0, 1, 1, 0, 0, 1, 0);`
+	if _, err := db.Exec(old); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	before, _ := os.ReadFile(p)
+
+	n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1", "u2"})
+	if err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	after, _ := os.ReadFile(p)
+	if !bytes.Equal(before, after) {
+		t.Fatal("asking must not change the store file")
+	}
+	db, _ = sql.Open("sqlite", p)
+	defer db.Close()
+	cols, err := tableColumns(db, "usage_records")
+	if err != nil || cols["runtime"] {
+		t.Fatalf("asking must not migrate: %v %v", cols, err)
+	}
+
+	// Migrated stores use the column.
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := priced("nagent:projects/x/u1.jsonl@1", time.Unix(1, 0), model.SourceMain, model.Usage{Prompt: 1, Total: 1}, 0, false)
+	r.SessionID, r.Runtime = "u1", "nagent"
+	if _, err := st.Upsert([]model.PricedRecord{r}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1"}); err != nil || n != 1 {
+		t.Fatalf("a nagent row is not counted: %d %v", n, err)
+	}
+	if _, err := CountGemAgentRowsBySessionReadOnly(filepath.Join(dir, "absent.db"), []string{"u1"}); err == nil {
+		t.Fatal("an absent store is an error to report, not zero")
 	}
 }

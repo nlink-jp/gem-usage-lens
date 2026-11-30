@@ -8,6 +8,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -469,10 +470,42 @@ func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps 
 	return err
 }
 
+// CountGemAgentRowsBySessionReadOnly is CountGemAgentRowsBySession for a
+// diagnosis: it opens the store at path read-only, so asking neither migrates
+// nor writes the user's DB (design §5 item 3). A store from before ADR-0002 has
+// no runtime column; every row in it is gem-agent's.
+func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		return 0, err
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	cols, err := tableColumns(db, "usage_records")
+	if err != nil {
+		return 0, err
+	}
+	cond := "COALESCE(runtime, 'gem-agent') = 'gem-agent'"
+	if !cols["runtime"] {
+		cond = "1 = 1"
+	}
+	return countBySession(db, cond, ids)
+}
+
 // sessionChunk keeps an IN list under SQLite's limit on bound variables.
 const sessionChunk = 500
 
 func (s *sqliteStore) CountGemAgentRowsBySession(ids []string) (int, error) {
+	return countBySession(s.db, "COALESCE(runtime, 'gem-agent') = 'gem-agent'", ids)
+}
+
+func countBySession(db *sql.DB, cond string, ids []string) (int, error) {
 	total := 0
 	for len(ids) > 0 {
 		n := len(ids)
@@ -488,8 +521,8 @@ func (s *sqliteStore) CountGemAgentRowsBySession(ids []string) (int, error) {
 			marks[i] = "?"
 		}
 		var c int
-		q := "SELECT COUNT(*) FROM usage_records WHERE COALESCE(runtime, 'gem-agent') = 'gem-agent' AND session_id IN (" + strings.Join(marks, ",") + ")"
-		if err := s.db.QueryRow(q, args...).Scan(&c); err != nil {
+		q := "SELECT COUNT(*) FROM usage_records WHERE " + cond + " AND session_id IN (" + strings.Join(marks, ",") + ")"
+		if err := db.QueryRow(q, args...).Scan(&c); err != nil {
 			return total, err
 		}
 		total += c

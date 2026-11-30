@@ -57,7 +57,7 @@ gem-usage-lens budget --limit-usd 100
 | `sessions` | セッションごとに 1 行。最初と最後のモデル呼び出し時刻つきで時系列順（既定 `--sort time` なので `--top N` 単独は古い方から N 件。大きい順は `--sort cost --top 10`）。`--backend-kind` / `--tz` / `--json`。 |
 | `models` | 単価表（価格の期間ごとに 1 行、開始の瞬間つき）と検証日、config 由来のエントリ。 |
 | `reprice` | 単価変更後（config または新ビルド）に蓄積済みコストを再計算。`--dry-run` で確認。 |
-| `verify` | 2 つの場所の全 transcript の会計チェックサム（`prompt + output + thoughts + tool prompt == total`）を検査し、gem-agent ADR-0057 以前のファイルと、リージョンを仮定した nagent の呼び出しを列挙。どちらの場所にも transcript が無いときだけ失敗。 |
+| `verify` | 2 つの場所の全 transcript の会計チェックサム（`prompt + output + thoughts + tool prompt == total`）を検査し、gem-agent ADR-0057 以前のファイルと、リージョンを仮定した nagent の呼び出しを列挙。読んだ transcript が 1 件も無いときだけ失敗（読み飛ばしたファイルは一覧に出すが数えない）。 |
 | `doctor` | 2 つの sessions root（それぞれどこから決まったか）・config パス（無ければ探索した全パス）・store パスを表示。 |
 | `watch` | ポーリングで継続取り込みし、コスト差分をライブ表示（`--interval 5s`、`--backend-kind`）。 |
 | `daemon` | `ingest` を定期実行する launchd ジョブの `install` / `uninstall` / `status`（macOS）。再ビルドされる開発ビルドではなく、インストール済みバイナリ（Homebrew / PATH）から登録してください。 |
@@ -97,8 +97,9 @@ nagent は、用途を OpenAI 互換のサーバー（`kind = "openai"` のプ�
 ようになります。
 
 - `report`・`sessions`・`watch`・`budget` は、既定で Vertex の呼び出しを数えます。
-  外したものは必ず表示します。表の下に `excluded: openai 21 call(s), …`、
-  `--summary --json` に `excluded` が出ます。黙って落とすことはありません。
+  外したものは必ず表示します。表や予算の下、`--compare` の各期間、`watch` の件数の
+  隣に `excluded: openai 21 call(s), …` が、`--summary --json`・`budget --json`・
+  `--compare --json` に `excluded` が出ます。黙って落とすことはありません。
 - `--backend-kind openai|all`（`report`・`sessions`・`watch`）で、それ以外の呼び出しも
   出せます。トークンは数えますが、費用は計算しません。`NON-VERTEX` の列がその件数で、
   それだけでできた行の費用は `n/a` と出ます。`budget` は Vertex の請求を見張るもの
@@ -245,8 +246,9 @@ transcript を二重に取り込まず `usage.db` を削除してください。
 
 この版より前のビルドは、1 回に 1 つの場所しか読めませんでした。nagent の場所を指して
 取り込むと、nagent の呼び出しを gem-agent のものとして保存しました。`doctor` はその行を
-セッション ID で見つけます。nagent のものとして数え直すには、`usage.db` を削除して
-取り込み直してください。
+セッション ID で見つけます。store は読み取り専用で読みます（読めないときはそう表示
+します）。nagent のものとして数え直すには、`usage.db` を削除して取り込み直して
+ください。
 
 gem-agent v0.55（ADR-0057、2026-08-30）以前の transcript は main ループ分しか無く `source` /
 `model` も無いので、ヘッダから補い `partial` として印を付けます。`verify` が一覧します。
@@ -257,7 +259,8 @@ gem-agent v0.55（ADR-0057、2026-08-30）以前の transcript は main ルー�
 `models --json`、`verify --json` は安定した機械可読出力です（GUI は前 3 つを使用）。
 各行は `non_vertex_records` / `non_vertex_tokens`（既定の範囲では 0）を持ち、summary は
 `excluded`（種類 → `{"records", "tokens"}`、外したものが無ければ `{}`）と
-`location_assumed_records` を持ちます。どれも 0 のときも書きます。
+`location_assumed_records` を持ちます。`budget --json` と `report --compare --json` の
+各期間も `excluded` を持ちます。どれも 0 のときも書きます。
 `models --json` は `models`（モデル → 現在有効な単価）と `schedule`（モデル → 全
 期間。各期間の `from` は開始の瞬間の RFC 3339、最初の期間は `""`）を持ちます。
 時刻は秒精度の RFC 3339 です。各行に `first_record` / `last_record`（その集計単位で

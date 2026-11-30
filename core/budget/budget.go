@@ -7,6 +7,7 @@ package budget
 import (
 	"time"
 
+	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 )
 
@@ -167,6 +168,10 @@ type Status struct {
 	// PartialRecords is carried so a reader knows the used figures are a lower
 	// bound when legacy transcripts fall inside the window.
 	PartialRecords int `json:"partial_records"`
+	// Excluded is what the Vertex scope left out of the month, per kind —
+	// calls the budget does not measure (ADR-0002 decision 5; design §5 item
+	// 1). Written always, {} when nothing was left out.
+	Excluded map[string]aggregate.KindCount `json:"excluded"`
 }
 
 // Build resolves limits against consumption for the window at now.
@@ -185,6 +190,7 @@ func Build(lim Limits, c Consumption, w Window, now time.Time, partial int) Stat
 		Cost:            basis(lim.USD, c.USD, lim, w, now),
 		Tokens:          basis(lim.Tokens, float64(c.Tokens), lim, w, now),
 		PartialRecords:  partial,
+		Excluded:        map[string]aggregate.KindCount{},
 	}
 }
 

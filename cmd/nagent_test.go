@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"os"
@@ -8,6 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
+	"github.com/nlink-jp/gem-usage-lens/core/model"
+	"github.com/nlink-jp/gem-usage-lens/core/platform"
 )
 
 // env points HOME, the config search path and both runtimes' state dirs at
@@ -215,5 +221,149 @@ func TestDoctorReportsOverlapSkippedAndMisIngested(t *testing.T) {
 	}
 	if _, err := capture(t, func() error { return runIngest([]string{"--nagent-sessions-root", e.gemRoot + "/projects"}) }); err == nil {
 		t.Fatal("ingest must refuse nested roots")
+	}
+}
+
+// Design §5 item 1: budget names what the Vertex scope left out.
+func TestBudgetShowsWhatItLeftOut(t *testing.T) {
+	e := newEnv(t)
+	e.write(t, time.Now())
+	if _, err := capture(t, func() error { return runIngest(nil) }); err != nil {
+		t.Fatal(err)
+	}
+	out, err := capture(t, func() error { return runBudget([]string{"--json"}) })
+	if err != nil || !strings.Contains(out, `"excluded": {`) || !strings.Contains(out, `"openai": {`) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err = capture(t, func() error { return runBudget(nil) })
+	if err != nil || !strings.Contains(out, "excluded: openai 1 call(s), 500 tokens — not in the Vertex cost") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestBudgetJSONWritesAnEmptyExcluded(t *testing.T) {
+	newEnv(t)
+	out, err := capture(t, func() error { return runBudget([]string{"--json"}) })
+	if err != nil || !strings.Contains(out, `"excluded": {}`) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Design §5 item 1 and finding 3: the +N of a watch line is in scope, and a
+// tick that added only left-out calls still says so.
+func TestWatchLines(t *testing.T) {
+	vertex := scoped("v", "nagent", "gemini", "vertex", 10, 1.5)
+	local := scoped("o", "nagent", "local", "openai", 7, 0)
+	base := measureWatch([]model.PricedRecord{vertex}, aggregate.ScopeVertex)
+	if got := watchBaseline(base); got != "baseline: 1 records, total $1.50" {
+		t.Fatalf("%q", got)
+	}
+	afterLocal := measureWatch([]model.PricedRecord{vertex, local}, aggregate.ScopeVertex)
+	line, ok := watchDelta(base, afterLocal)
+	if !ok || line != "+0 rec (Δ$0.00)   now: 1 rec / $1.50   (excluded: openai 1)" {
+		t.Fatalf("%v %q", ok, line)
+	}
+	if _, ok := watchDelta(afterLocal, afterLocal); ok {
+		t.Fatal("nothing new, no line")
+	}
+	all := measureWatch([]model.PricedRecord{vertex, local}, aggregate.ScopeAll)
+	if line, _ := watchDelta(watchState{}, all); line != "+2 rec (Δ$1.50)   now: 2 rec / $1.50" {
+		t.Fatalf("%q", line)
+	}
+}
+
+// Design §5 item 2: --compare shows what each period left out.
+func TestCompareShowsWhatEachPeriodLeftOut(t *testing.T) {
+	e := newEnv(t)
+	now := time.Now().Truncate(time.Second)
+	e.write(t, now.Add(-36*time.Hour))
+	put(t, filepath.Join(e.nagentRoot, "projects", "-w-n", "cur.jsonl"), nagentTranscript(now.Add(-time.Hour)))
+	if _, err := capture(t, func() error { return runIngest(nil) }); err != nil {
+		t.Fatal(err)
+	}
+	out, err := capture(t, func() error { return runReport([]string{"--compare", "--since", "1d", "--json"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Current, Previous struct {
+			Excluded map[string]struct{ Records int } `json:"excluded"`
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &c); err != nil || c.Current.Excluded["openai"].Records != 1 || c.Previous.Excluded["openai"].Records != 1 {
+		t.Fatalf("%v %+v\n%s", err, c, out)
+	}
+	out, err = capture(t, func() error { return runReport([]string{"--compare", "--since", "1d"}) })
+	if err != nil || !strings.Contains(out, "current period excluded: openai 1") || !strings.Contains(out, "previous period excluded: openai 1") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Design §5 item 3: doctor reads the store without migrating it, and says
+// when it could not.
+func TestDoctorDoesNotMigrateTheStore(t *testing.T) {
+	e := newEnv(t)
+	e.write(t, time.Now())
+	dbPath := storePath(t)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE usage_records (record_key TEXT PRIMARY KEY, ts INTEGER, host TEXT, session_id TEXT,
+	 project TEXT, model TEXT, source TEXT, location TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
+	 thoughts_tokens INTEGER, cached_tokens INTEGER, total_tokens INTEGER, checksum_ok INTEGER, partial INTEGER,
+	 cost_usd REAL, ingested_at INTEGER, tool_prompt_tokens INTEGER);
+	 INSERT INTO usage_records VALUES ('projects/-w-n/` + nagentSession + `.jsonl@1', 1, 'h', '` + nagentSession + `', '/w/n', 'm', 'main', '', 1, 0, 0, 0, 1, 1, 0, 0, 1, 0);`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	before, _ := os.ReadFile(dbPath)
+	out, err := capture(t, func() error { return runDoctor(nil) })
+	if err != nil || !strings.Contains(out, "1 row(s) stored as gem-agent's belong to nagent sessions") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if after, _ := os.ReadFile(dbPath); !bytes.Equal(before, after) {
+		t.Fatal("doctor must not change the store")
+	}
+
+	if err := os.WriteFile(dbPath, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = capture(t, func() error { return runDoctor(nil) })
+	if !strings.Contains(out, "could not check the store") {
+		t.Fatalf("not being able to check is said:\n%s", out)
+	}
+}
+
+// Design §5 item 4: files verify skips are listed, not counted.
+func TestVerifyFailsWithOnlySkippedFiles(t *testing.T) {
+	e := newEnv(t)
+	put(t, filepath.Join(e.gemRoot, "nagent:odd.jsonl"), gemTranscript(time.Now()))
+	out, err := capture(t, func() error { return runVerify(nil) })
+	if err == nil {
+		t.Fatalf("a root holding only skipped files has nothing read:\n%s", out)
+	}
+	if !strings.Contains(out, "skipped: key prefix") {
+		t.Fatalf("the skipped file is still listed:\n%s", out)
+	}
+}
+
+// storePath is where the store lives under the test HOME, created empty.
+func storePath(t *testing.T) string {
+	t.Helper()
+	dir, err := platform.DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "usage.db")
+}
+
+func scoped(key, runtime, backend, kind string, tokens int64, cost float64) model.PricedRecord {
+	return model.PricedRecord{
+		UsageRecord: model.UsageRecord{Key: key, Runtime: runtime, Backend: backend, BackendKind: kind, Model: "m", Usage: model.Usage{Prompt: tokens, Total: tokens}},
+		Cost:        model.Cost{ListPriceUSD: cost},
 	}
 }

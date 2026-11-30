@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   never warned about as unpriced, and never given a Vertex price — not even a
   `google/gemma-…` id that would match one with `google/` stripped.
   `report`, `sessions`, `watch` and `budget` count Vertex calls by default
-  and always print what they left out; `--backend-kind openai|all` (report,
+  and always print what they left out (`--compare` for each period, `watch`
+  beside its counts); `--backend-kind openai|all` (report,
   sessions, watch) shows the others with a `NON-VERTEX` column and `n/a` cost.
   `budget` always measures the Vertex calls.
 - **Regions per call.** nagent records only the main profile's region, so a
@@ -30,12 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   counted as `location_assumed_records` (`LOC-ASSUMED` in `verify`).
 - JSON: rows carry `non_vertex_records` / `non_vertex_tokens`; the summary
   carries `excluded` (kind → records and tokens, `{}` when empty) and
-  `location_assumed_records`. All are written even at zero; existing keys are
-  unchanged.
+  `location_assumed_records`; `budget --json` and each period of
+  `report --compare --json` carry `excluded`. All are written even at zero;
+  existing keys are unchanged.
 - `--group-by runtime`, `backend` and `backend_kind`.
-- `verify` reads both roots and fails only when neither holds a transcript;
-  `doctor` shows both roots with where each came from, overlapping roots, and
-  rows a previous build stored as gem-agent's from nagent's root.
+- `verify` reads both roots and fails only when it read no transcript (files it
+  skips are listed, not counted); `doctor` shows both roots with where each came
+  from, overlapping roots, and — reading the store read-only — rows a previous
+  build stored as gem-agent's from nagent's root.
 - `librarian` is a known call source.
 
 ### Changed

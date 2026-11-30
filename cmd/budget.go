@@ -66,7 +66,7 @@ func runBudget(args []string) error {
 	}
 	// The budget watches the Vertex bill, so it always counts the Vertex scope
 	// (design §2.7): there is no budget over calls Vertex does not bill.
-	recs, _ := aggregate.Partition(all, aggregate.ScopeVertex)
+	recs, out := aggregate.Partition(all, aggregate.ScopeVertex)
 	partial := 0
 	for i := range recs {
 		if recs[i].Partial {
@@ -74,6 +74,7 @@ func runBudget(args []string) error {
 		}
 	}
 	status := budget.Build(lim, budget.Consume(recs), w, now, partial)
+	status.Excluded = aggregate.Excluded(out)
 	if *asJSON {
 		return printJSON(status)
 	}
@@ -97,6 +98,7 @@ func printBudget(w io.Writer, s budget.Status, loc *time.Location) {
 	if s.PartialRecords > 0 {
 		fmt.Fprintf(w, "partial: %d record(s) in this month come from pre-ADR-0057 transcripts — used figures are a lower bound\n", s.PartialRecords)
 	}
+	printExcluded(w, s.Excluded, aggregate.ScopeVertex)
 	fmt.Fprintln(w, "\nResets on the 1st at 00:00 in the zone shown. "+notionalNote)
 }
 

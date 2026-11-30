@@ -61,7 +61,7 @@ gem-usage-lens budget --limit-usd 100
 | `sessions` | One row per session with its first and last model call, in chronological order (`--sort time` is the default, so `--top N` alone is the oldest N; `--sort cost --top 10` for the biggest). `--backend-kind` / `--tz` / `--json`. |
 | `models` | The rate table — one row per price period, with the instant it starts — its verification date, and which entries come from your config. |
 | `reprice` | Recompute stored costs after a rate change (config or a new build). `--dry-run` previews. |
-| `verify` | Check every transcript's accounting checksum (`prompt + output + thoughts + tool prompt == total`) under both roots; list files written before gem-agent ADR-0057, and nagent calls whose region had to be assumed. Fails only when neither root holds a transcript. |
+| `verify` | Check every transcript's accounting checksum (`prompt + output + thoughts + tool prompt == total`) under both roots; list files written before gem-agent ADR-0057, and nagent calls whose region had to be assumed. Fails only when it read no transcript at all (files it skips are listed, not counted). |
 | `doctor` | Show both resolved sessions roots (and where each came from), the config path (or every path searched) and the store path. |
 | `watch` | Poll and ingest continuously, printing live cost deltas (`--interval 5s`, `--backend-kind`). |
 | `daemon` | `install` / `uninstall` / `status` a launchd job that runs `ingest` periodically (macOS). Install it from the installed binary (Homebrew / PATH), not a development build that gets rebuilt. |
@@ -104,7 +104,9 @@ nagent can run a use on an OpenAI-compatible server (a profile of
 
 - `report`, `sessions`, `watch` and `budget` count Vertex calls by default.
   What they left out is always printed — `excluded: openai 21 call(s), …` under
-  a table, and `excluded` in `--summary --json` — never dropped silently.
+  a table or the budget, for each period of `--compare`, beside `watch`'s
+  counts, and as `excluded` in `--summary --json`, `budget --json` and
+  `--compare --json` — never dropped silently.
 - `--backend-kind openai|all` (on `report`, `sessions`, `watch`) shows the other
   calls too. Their tokens are counted; their cost is not computed. A
   `NON-VERTEX` column counts them, and a row made of them alone shows its cost
@@ -257,8 +259,9 @@ written is left for the next run. Changing a sessions root re-keys its files:
 delete `usage.db` afterwards rather than ingest the same transcripts twice.
 
 A build before this version read one root at a time; pointed at nagent's root,
-it stored nagent's calls as gem-agent's. `doctor` finds such rows by session ID;
-delete `usage.db` and ingest again to count them as nagent's.
+it stored nagent's calls as gem-agent's. `doctor` finds such rows by session ID,
+reading the store read-only (it says so when it cannot read it); delete
+`usage.db` and ingest again to count them as nagent's.
 
 Transcripts from gem-agent before v0.55 (ADR-0057, 2026-08-30) carry only main-loop rounds
 without `source` / `model`; those are filled from the header and flagged
@@ -271,7 +274,9 @@ without `source` / `model`; those are filled from the header and flagged
 GUI consumes the first three. Every row carries `non_vertex_records` /
 `non_vertex_tokens` (0 in the default scope), and the summary carries
 `excluded` (kind → `{"records", "tokens"}`, `{}` when nothing was left out) and
-`location_assumed_records`; all of them are written even at zero. `models --json` has `models` (model → the rates
+`location_assumed_records`. `budget --json` and each period of
+`report --compare --json` carry `excluded` too. All of them are written even at
+zero. `models --json` has `models` (model → the rates
 in force now) and `schedule` (model → every price period, each with `from`:
 the RFC 3339 instant it starts, or `""` for the first period). Timestamps are RFC 3339 with whole seconds.
 Every row carries `first_record` / `last_record` (the bucket's earliest and
