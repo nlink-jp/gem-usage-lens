@@ -120,7 +120,7 @@ func Open(path string) (Store, error) {
 		}
 		_ = os.Chmod(dir, dirPerms) // tighten a pre-existing dir too; best-effort
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", fileURI(path))
 	if err != nil {
 		return nil, err
 	}
@@ -495,6 +495,16 @@ func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) 
 	return countBySession(db, cond, ids)
 }
 
+// fileURI hands the driver path as a file: URI with the path escaped. The
+// driver takes a DSN, so a bare path with "?" or "#" in it would be cut there
+// and the store would be created somewhere else.
+func fileURI(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
 // readOnlyURI opens path without writing anything beside it. A read-only
 // connection to a WAL database still creates the -shm and -wal files when they
 // are absent, so with no -wal — no writer, nothing uncheckpointed to miss —
@@ -505,7 +515,9 @@ func readOnlyURI(path string) string {
 	if _, err := os.Stat(path + "-wal"); err != nil {
 		q += "&immutable=1"
 	}
-	return (&url.URL{Scheme: "file", Path: path, RawQuery: q}).String()
+	u, _ := url.Parse(fileURI(path))
+	u.RawQuery = q
+	return u.String()
 }
 
 // sessionChunk keeps an IN list under SQLite's limit on bound variables.

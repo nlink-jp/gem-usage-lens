@@ -465,3 +465,33 @@ func TestReadOnlyCountLeavesNoSidecars(t *testing.T) {
 		t.Fatalf("with a writer open the WAL's rows count too: %d %v", n, err)
 	}
 }
+
+// A path is a path, not a DSN: a "?" in a directory name must not be read as
+// the start of query parameters, which would put the store somewhere else.
+func TestOpenTakesThePathLiterally(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "odd?name#x", "data")
+	p := filepath.Join(dir, "usage.db")
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := priced("k@1", time.Unix(1, 0), model.SourceMain, model.Usage{Prompt: 1, Total: 1}, 0, false)
+	if _, err := st.Upsert([]model.PricedRecord{r}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if fi, err := os.Stat(p); err != nil || fi.Size() == 0 {
+		t.Fatalf("the store must be at the path given: %v", err)
+	}
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got, _ := st.Query(Filter{}); len(got) != 1 {
+		t.Fatalf("reopened store: %d rows", len(got))
+	}
+	if _, err := CountGemAgentRowsBySessionReadOnly(p, []string{"s1"}); err != nil {
+		t.Fatalf("the read-only path takes the path literally too: %v", err)
+	}
+}

@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   build stored as gem-agent's from nagent's root.
 - `librarian` is a known call source.
 
+### Fixed
+
+- The store's path is taken literally: a `?` or `#` in it (in the home
+  directory's name, say) used to be read as the start of the driver's
+  parameters, and the store was created somewhere else.
+
 ### Changed
 
 - `nagent_sessions_root` is a new config key: a `gem-usage-lens` older than
