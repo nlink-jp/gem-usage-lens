@@ -38,10 +38,13 @@ type Config struct {
 	Budget  Budget  `toml:"budget"`
 }
 
-// Sources overrides the inferred sessions root — the safety valve for a
-// gem-agent state directory that lives somewhere unusual.
+// Sources overrides the inferred sessions roots — the safety valve for a
+// runtime state directory that lives somewhere unusual. sessions_root keeps
+// its original meaning, gem-agent's root; nagent's has its own key
+// (ADR-0002 decision 1).
 type Sources struct {
-	SessionsRoot string `toml:"sessions_root"`
+	SessionsRoot       string `toml:"sessions_root"`
+	NagentSessionsRoot string `toml:"nagent_sessions_root"`
 }
 
 // Pricing overrides or extends the built-in rate table, keyed by model id
@@ -167,6 +170,18 @@ func (c *Config) SessionsRoot(def string) string {
 		return def
 	}
 	if v := strings.TrimSpace(c.Sources.SessionsRoot); v != "" {
+		return v
+	}
+	return def
+}
+
+// NagentSessionsRoot applies the [sources] nagent_sessions_root override on
+// top of nagent's inferred default.
+func (c *Config) NagentSessionsRoot(def string) string {
+	if c == nil {
+		return def
+	}
+	if v := strings.TrimSpace(c.Sources.NagentSessionsRoot); v != "" {
 		return v
 	}
 	return def

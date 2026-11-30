@@ -69,22 +69,47 @@ func (cf *configFlags) load() (*config.Config, error) {
 	return cfg, err
 }
 
-// root resolves the effective sessions root: flag > config > inferred.
+// root resolves the effective gem-agent sessions root: flag > config > inferred.
 func (cf *configFlags) root(cfg *config.Config) (string, error) {
-	def, err := platform.SessionsRoot()
+	roots, err := cf.roots(cfg)
 	if err != nil {
 		return "", err
 	}
-	return resolveRoot(def, cfg, deref(cf.sessionsRoot)), nil
+	return roots[0].Path, nil
 }
 
-// resolveRoot applies the documented precedence. Pure so it is testable.
-func resolveRoot(def string, cfg *config.Config, flagValue string) string {
-	root := cfg.SessionsRoot(def)
-	if v := strings.TrimSpace(flagValue); v != "" {
-		root = v
+// roots resolves both sessions roots, gem-agent's first.
+func (cf *configFlags) roots(cfg *config.Config) ([]collect.Root, error) {
+	g, n, err := platform.DefaultRoots()
+	if err != nil {
+		return nil, err
 	}
-	return root
+	return resolveRoots(g, n, cfg, deref(cf.sessionsRoot), ""), nil
+}
+
+// resolveRoots applies the documented precedence — flag > config > the
+// runtime's state-dir variable > the inferred default — to each runtime and
+// records which one decided it (ADR-0002 decision 1). Pure so it is testable.
+func resolveRoots(gemDef, nagentDef platform.DefaultRoot, cfg *config.Config, gemFlag, nagentFlag string) []collect.Root {
+	pick := func(def platform.DefaultRoot, configValue, flagValue string) (string, string) {
+		if v := strings.TrimSpace(flagValue); v != "" {
+			return v, collect.OriginFlag
+		}
+		if v := strings.TrimSpace(configValue); v != "" {
+			return v, collect.OriginConfig
+		}
+		if def.FromEnv {
+			return def.Path, collect.OriginEnv
+		}
+		return def.Path, collect.OriginDefault
+	}
+	var src config.Sources
+	if cfg != nil {
+		src = cfg.Sources
+	}
+	gPath, gOrigin := pick(gemDef, src.SessionsRoot, gemFlag)
+	nPath, nOrigin := pick(nagentDef, src.NagentSessionsRoot, nagentFlag)
+	return []collect.Root{collect.GemAgentRoot(gPath, gOrigin), collect.NagentRoot(nPath, nOrigin)}
 }
 
 func deref(s *string) string {
@@ -1018,10 +1043,11 @@ func runDoctor(args []string) error {
 	// Report the config before anything else: if it fails to parse, that is
 	// the finding, and every path below would be the un-overridden default.
 	cfg, cfgPath, cfgFound, cfgErr := config.Load(*cf.path)
-	def, err := platform.SessionsRoot()
+	gemDef, _, err := platform.DefaultRoots()
 	if err != nil {
 		return err
 	}
+	def := gemDef.Path
 	root, err := cf.root(cfg)
 	if err != nil {
 		return err
@@ -1052,8 +1078,8 @@ func runDoctor(args []string) error {
 
 	fmt.Println("\nsources:")
 	reportDir("sessions", root, def)
-	if v := os.Getenv(platform.StateDirEnv); v != "" {
-		fmt.Printf("           %s=%s\n", platform.StateDirEnv, v)
+	if v := os.Getenv(platform.GemAgentStateDirEnv); v != "" {
+		fmt.Printf("           %s=%s\n", platform.GemAgentStateDirEnv, v)
 	}
 	if files, err := collect.Discover(root); err == nil {
 		fmt.Printf("           %d transcript(s)\n", len(files))

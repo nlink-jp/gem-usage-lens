@@ -28,6 +28,13 @@ func Billable(modelID string) bool {
 	return modelID != ""
 }
 
+// Runtimes whose transcripts are read (ADR-0002). A record carries the name of
+// the root it came from; rows stored before ADR-0002 read as RuntimeGemAgent.
+const (
+	RuntimeGemAgent = "gem-agent"
+	RuntimeNagent   = "nagent"
+)
+
 // LocationGlobal is the Vertex "global" endpoint, the default gem-agent uses
 // for Gemini 3. Prices differ between it and every regional endpoint.
 const LocationGlobal = "global"

@@ -9,7 +9,9 @@ import (
 
 	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
 	"github.com/nlink-jp/gem-usage-lens/core/budget"
+	"github.com/nlink-jp/gem-usage-lens/core/collect"
 	"github.com/nlink-jp/gem-usage-lens/core/config"
+	"github.com/nlink-jp/gem-usage-lens/core/platform"
 	"github.com/nlink-jp/gem-usage-lens/core/pricing"
 )
 
@@ -72,18 +74,44 @@ func TestParseSinceForms(t *testing.T) {
 	}
 }
 
-func TestResolveRootPrecedence(t *testing.T) {
+func TestResolveRootsPrecedence(t *testing.T) {
+	gemDef := platform.DefaultRoot{Path: "/default/gem"}
+	nagDef := platform.DefaultRoot{Path: "/default/nagent"}
+	type want struct{ path, origin string }
+	check := func(name string, roots []collect.Root, g, n want) {
+		t.Helper()
+		if len(roots) != 2 || roots[0].Name != "gem-agent" || roots[1].Name != "nagent" {
+			t.Fatalf("%s: %+v", name, roots)
+		}
+		if roots[0].Path != g.path || roots[0].Origin != g.origin || roots[0].KeyPrefix != "" {
+			t.Errorf("%s gem-agent: %+v, want %+v", name, roots[0], g)
+		}
+		if roots[1].Path != n.path || roots[1].Origin != n.origin || roots[1].KeyPrefix != collect.NagentKeyPrefix {
+			t.Errorf("%s nagent: %+v, want %+v", name, roots[1], n)
+		}
+	}
+	check("defaults", resolveRoots(gemDef, nagDef, &config.Config{}, "", ""),
+		want{"/default/gem", "default"}, want{"/default/nagent", "default"})
+	check("nil config", resolveRoots(gemDef, nagDef, nil, "", ""),
+		want{"/default/gem", "default"}, want{"/default/nagent", "default"})
+
+	envG := platform.DefaultRoot{Path: "/env/gem/sessions", FromEnv: true}
+	envN := platform.DefaultRoot{Path: "/env/nagent/sessions", FromEnv: true}
+	check("environment", resolveRoots(envG, envN, &config.Config{}, "", ""),
+		want{"/env/gem/sessions", "env"}, want{"/env/nagent/sessions", "env"})
+
 	cfg := &config.Config{}
-	cfg.Sources.SessionsRoot = "/from/config"
-	if resolveRoot("/default", cfg, "") != "/from/config" {
-		t.Fatal("config over default")
-	}
-	if resolveRoot("/default", cfg, " /from/flag ") != "/from/flag" {
-		t.Fatal("flag over config")
-	}
-	if resolveRoot("/default", &config.Config{}, "") != "/default" {
-		t.Fatal("default")
-	}
+	cfg.Sources.SessionsRoot = "/from/config/gem"
+	cfg.Sources.NagentSessionsRoot = "/from/config/nagent"
+	check("config over environment", resolveRoots(envG, envN, cfg, "", ""),
+		want{"/from/config/gem", "config"}, want{"/from/config/nagent", "config"})
+	check("flags over config", resolveRoots(envG, envN, cfg, " /from/flag/gem ", "/from/flag/nagent"),
+		want{"/from/flag/gem", "flag"}, want{"/from/flag/nagent", "flag"})
+
+	only := &config.Config{}
+	only.Sources.NagentSessionsRoot = "/from/config/nagent"
+	check("each runtime resolved on its own", resolveRoots(gemDef, nagDef, only, "", ""),
+		want{"/default/gem", "default"}, want{"/from/config/nagent", "config"})
 }
 
 func TestBudgetLines(t *testing.T) {

@@ -1,6 +1,6 @@
-// Package platform resolves where gem-agent keeps its transcripts and where
-// this tool keeps its config and store. The rest of the codebase depends only
-// on these functions — never on hardcoded paths.
+// Package platform resolves where gem-agent and nagent keep their transcripts
+// and where this tool keeps its config and store. The rest of the codebase
+// depends only on these functions — never on hardcoded paths.
 package platform
 
 import (
@@ -12,23 +12,38 @@ import (
 // AppName is the directory name used under every config/data root.
 const AppName = "gem-usage-lens"
 
-// StateDirEnv is gem-agent's own override for its state root (ADR-0022);
-// honouring it here means an isolated gem-agent is measured where it writes.
-const StateDirEnv = "GEMAGENT_STATE_DIR"
+// GemAgentStateDirEnv and NagentStateDirEnv are each runtime's own override
+// for its state root (gem-agent ADR-0022, which nagent inherits); honouring
+// them here means an isolated runtime is measured where it writes.
+const (
+	GemAgentStateDirEnv = "GEMAGENT_STATE_DIR"
+	NagentStateDirEnv   = "NAGENT_STATE_DIR"
+)
 
-// SessionsRoot returns the directory gem-agent writes transcripts under:
-// `$GEMAGENT_STATE_DIR/sessions` when the variable is set, otherwise
-// `~/.local/state/gem-agent/sessions`. This is only a default — the user can
-// override it via config [sources] / --sessions-root.
-func SessionsRoot() (string, error) {
-	if d := os.Getenv(StateDirEnv); d != "" {
-		return filepath.Join(d, "sessions"), nil
-	}
+// DefaultRoot is one runtime's inferred sessions root and whether the
+// runtime's state-dir variable decided it.
+type DefaultRoot struct {
+	Path    string
+	FromEnv bool
+}
+
+// DefaultRoots returns the directories gem-agent and nagent write transcripts
+// under: `$<RUNTIME>_STATE_DIR/sessions` when the variable is set, otherwise
+// `~/.local/state/<runtime>/sessions` (ADR-0002 decision 1). These are only
+// defaults — config [sources] and the flags override them.
+func DefaultRoots() (gemAgent, nagent DefaultRoot, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return DefaultRoot{}, DefaultRoot{}, err
 	}
-	return filepath.Join(home, ".local", "state", "gem-agent", "sessions"), nil
+	return defaultRoot(GemAgentStateDirEnv, "gem-agent", home), defaultRoot(NagentStateDirEnv, "nagent", home), nil
+}
+
+func defaultRoot(env, dir, home string) DefaultRoot {
+	if d := os.Getenv(env); d != "" {
+		return DefaultRoot{Path: filepath.Join(d, "sessions"), FromEnv: true}
+	}
+	return DefaultRoot{Path: filepath.Join(home, ".local", "state", dir, "sessions")}
 }
 
 // ConfigSearchPaths lists the directories a config.toml is looked for, in

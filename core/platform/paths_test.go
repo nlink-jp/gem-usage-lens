@@ -7,17 +7,29 @@ import (
 	"testing"
 )
 
-func TestSessionsRootFollowsGemAgent(t *testing.T) {
+func TestDefaultRootsFollowEachRuntime(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv(StateDirEnv, "")
-	got, err := SessionsRoot()
-	if err != nil || got != filepath.Join(home, ".local", "state", "gem-agent", "sessions") {
-		t.Fatalf("%s %v", got, err)
+	t.Setenv(GemAgentStateDirEnv, "")
+	t.Setenv(NagentStateDirEnv, "")
+	g, n, err := DefaultRoots()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv(StateDirEnv, "/isolated/state")
-	if got, _ = SessionsRoot(); got != filepath.Join("/isolated/state", "sessions") {
-		t.Fatalf("GEMAGENT_STATE_DIR must be honoured: %s", got)
+	if g != (DefaultRoot{Path: filepath.Join(home, ".local", "state", "gem-agent", "sessions")}) {
+		t.Fatalf("gem-agent default: %+v", g)
+	}
+	if n != (DefaultRoot{Path: filepath.Join(home, ".local", "state", "nagent", "sessions")}) {
+		t.Fatalf("nagent default: %+v", n)
+	}
+	t.Setenv(GemAgentStateDirEnv, "/isolated/gem")
+	t.Setenv(NagentStateDirEnv, "/isolated/nagent")
+	g, n, _ = DefaultRoots()
+	if g != (DefaultRoot{Path: filepath.Join("/isolated/gem", "sessions"), FromEnv: true}) {
+		t.Fatalf("GEMAGENT_STATE_DIR must be honoured: %+v", g)
+	}
+	if n != (DefaultRoot{Path: filepath.Join("/isolated/nagent", "sessions"), FromEnv: true}) {
+		t.Fatalf("NAGENT_STATE_DIR must be honoured: %+v", n)
 	}
 }
 

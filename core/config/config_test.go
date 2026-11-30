@@ -173,12 +173,15 @@ func TestBudgetAndSourcesOverrides(t *testing.T) {
 	if cfg.SessionsRoot("/default") != "/custom/sessions" {
 		t.Fatal("sessions_root")
 	}
+	if cfg.NagentSessionsRoot("/nagent-default") != "/nagent-default" {
+		t.Fatal("an absent nagent_sessions_root must keep the default")
+	}
 	lim := cfg.BudgetLimits(budget.DefaultLimits())
 	if lim.USD != 120 || lim.WarnPercent != 70 || lim.CriticalPercent != 95 || lim.Tokens != 0 {
 		t.Fatalf("%+v", lim)
 	}
 	var nilCfg *Config
-	if nilCfg.SessionsRoot("/d") != "/d" || nilCfg.BudgetLimits(budget.DefaultLimits()).WarnPercent != 80 {
+	if nilCfg.SessionsRoot("/d") != "/d" || nilCfg.NagentSessionsRoot("/n") != "/n" || nilCfg.BudgetLimits(budget.DefaultLimits()).WarnPercent != 80 {
 		t.Fatal("nil config must be the defaults")
 	}
 }
@@ -202,5 +205,19 @@ func TestLoadFindsXDGThenDotConfig(t *testing.T) {
 	cfg, path, _, _ = Load("")
 	if *cfg.Budget.MonthlyUSD != 2 || !strings.HasPrefix(path, xd) {
 		t.Fatalf("XDG must win: %s", path)
+	}
+}
+
+func TestNagentSessionsRoot(t *testing.T) {
+	p := write(t, "[sources]\nnagent_sessions_root = \" /custom/nagent \"\n")
+	cfg, _, _, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.NagentSessionsRoot("/default"); got != "/custom/nagent" {
+		t.Fatalf("nagent_sessions_root: %q", got)
+	}
+	if got := cfg.SessionsRoot("/gem-default"); got != "/gem-default" {
+		t.Fatalf("nagent_sessions_root must not move gem-agent's root: %q", got)
 	}
 }
