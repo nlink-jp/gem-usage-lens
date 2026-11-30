@@ -22,7 +22,89 @@ const (
 	ByProject Dimension = "project"
 	ByModel   Dimension = "model"
 	BySource  Dimension = "source"
+	// ADR-0002 decision 5: which runtime, profile and kind a call ran on.
+	ByRuntime     Dimension = "runtime"
+	ByBackend     Dimension = "backend"
+	ByBackendKind Dimension = "backend_kind"
 )
+
+// DimensionValues lists the accepted --group-by values, for help and errors.
+const DimensionValues = "hour|day|week|month|session|project|model|source|runtime|backend|backend_kind"
+
+// noBackend is how a record that names no backend — every gem-agent record —
+// shows when grouped by backend.
+const noBackend = "(none)"
+
+// Scope is which records a tally counts (ADR-0002 decision 5): by default the
+// priced (Vertex) calls only, so the totals are the Vertex bill's.
+type Scope string
+
+const (
+	ScopeVertex Scope = "vertex" // model.Priced kinds: vertex, unknown, and rows from before ADR-0002
+	ScopeOpenAI Scope = "openai"
+	ScopeAll    Scope = "all"
+)
+
+// ScopeValues lists the accepted --backend-kind values, for help text.
+const ScopeValues = "vertex|openai|all"
+
+// ParseScope validates a --backend-kind value; "" is the default scope.
+func ParseScope(s string) (Scope, error) {
+	switch Scope(s) {
+	case "":
+		return ScopeVertex, nil
+	case ScopeVertex, ScopeOpenAI, ScopeAll:
+		return Scope(s), nil
+	}
+	return "", fmt.Errorf("unknown --backend-kind %q (want %s)", s, ScopeValues)
+}
+
+// Partition splits records into those the scope counts and those it leaves
+// out, keeping the order of each. Pure.
+func Partition(recs []model.PricedRecord, scope Scope) (in, out []model.PricedRecord) {
+	for _, r := range recs {
+		if scope.includes(r.BackendKind) {
+			in = append(in, r)
+		} else {
+			out = append(out, r)
+		}
+	}
+	return in, out
+}
+
+func (s Scope) includes(kind string) bool {
+	switch s {
+	case ScopeAll:
+		return true
+	case ScopeOpenAI:
+		return kind == model.KindOpenAI
+	default:
+		return model.Priced(kind)
+	}
+}
+
+// KindCount is what a scope left out of one kind: records and billed tokens.
+type KindCount struct {
+	Records int   `json:"records"`
+	Tokens  int64 `json:"tokens"`
+}
+
+// Excluded counts the left-out records by kind. Never nil, so the JSON key is
+// always an object ({} when nothing was left out).
+func Excluded(out []model.PricedRecord) map[string]KindCount {
+	m := map[string]KindCount{}
+	for _, r := range out {
+		kind := r.BackendKind
+		if kind == "" {
+			kind = model.KindVertex
+		}
+		c := m[kind]
+		c.Records++
+		c.Tokens += r.Usage.BilledTokens()
+		m[kind] = c
+	}
+	return m
+}
 
 // Row is one aggregated bucket. Part of the `report --json` contract the GUI
 // decodes — change in lockstep with gem-usage-lens-gui.
@@ -49,8 +131,20 @@ type Row struct {
 	// is a UUID and no longer says when the session began.
 	FirstRecord string `json:"first_record"`
 	LastRecord  string `json:"last_record"`
+	// NonVertexRecords / NonVertexTokens count the bucket's records that are
+	// not priced (ADR-0002 decisions 5 and 7). Written always — 0 in the
+	// default scope — so the GUI can rely on the key. CostUSD is the sum of
+	// stored costs, and non-Vertex costs are 0, so it is the Vertex part.
+	NonVertexRecords int   `json:"non_vertex_records"`
+	NonVertexTokens  int64 `json:"non_vertex_tokens"`
 
 	first, last time.Time // the unformatted bounds, for SortRows "time"
+}
+
+// OnlyNonVertex reports whether every record in the row is unpriced, so its
+// cost is not a Vertex cost of zero but no Vertex cost at all.
+func (r Row) OnlyNonVertex() bool {
+	return r.Records > 0 && r.Records == r.NonVertexRecords
 }
 
 // stamp formats a bound for the JSON contract: whole seconds, in loc.
@@ -88,6 +182,10 @@ func Aggregate(recs []model.PricedRecord, dims []Dimension, loc *time.Location) 
 		row.CostUSD += r.Cost.ListPriceUSD
 		if r.Partial {
 			row.PartialRecords++
+		}
+		if !model.Priced(r.BackendKind) {
+			row.NonVertexRecords++
+			row.NonVertexTokens += r.Usage.BilledTokens()
 		}
 		if !r.Timestamp.IsZero() {
 			if row.first.IsZero() || r.Timestamp.Before(row.first) {
@@ -138,6 +236,21 @@ func dimValue(r *model.PricedRecord, d Dimension, loc *time.Location) string {
 		return orUnknown(r.Model)
 	case BySource:
 		return orUnknown(string(r.Source))
+	case ByRuntime:
+		if r.Runtime == "" {
+			return model.RuntimeGemAgent
+		}
+		return r.Runtime
+	case ByBackend:
+		if r.Backend == "" {
+			return noBackend
+		}
+		return r.Backend
+	case ByBackendKind:
+		if r.BackendKind == "" {
+			return model.KindVertex
+		}
+		return r.BackendKind
 	default:
 		return "unknown"
 	}
@@ -160,6 +273,7 @@ func ParseDimensions(csv string) ([]Dimension, error) {
 		"hour": ByHour, "day": ByDay, "week": ByWeek, "month": ByMonth,
 		"session": BySession, "project": ByProject,
 		"model": ByModel, "source": BySource,
+		"runtime": ByRuntime, "backend": ByBackend, "backend_kind": ByBackendKind,
 	}
 	var dims []Dimension
 	for _, part := range strings.Split(csv, ",") {
@@ -169,7 +283,7 @@ func ParseDimensions(csv string) ([]Dimension, error) {
 		}
 		d, ok := valid[part]
 		if !ok {
-			return nil, fmt.Errorf("unknown group-by dimension: %s (want hour|day|week|month|session|project|model|source)", part)
+			return nil, fmt.Errorf("unknown group-by dimension: %s (want %s)", part, DimensionValues)
 		}
 		dims = append(dims, d)
 	}
@@ -340,6 +454,13 @@ type Summary struct {
 	UnpricedRecords int            `json:"unpriced_records"`
 	UnpricedModels  map[string]int `json:"unpriced_models"`
 
+	// Excluded is what the scope left out, per kind; {} when nothing was.
+	// LocationAssumedRecords counts the in-scope Vertex calls whose region
+	// the transcript did not say and that were priced as global. Both are
+	// written always (ADR-0002 decisions 5, 6 and 7).
+	Excluded               map[string]KindCount `json:"excluded"`
+	LocationAssumedRecords int                  `json:"location_assumed_records"`
+
 	// PartialRecords counts records from pre-ADR-0057 transcripts (see
 	// Row.PartialRecords); ChecksumMismatches counts records whose buckets do
 	// not add up to the API's total — a sign of a transcript this build
@@ -351,17 +472,21 @@ type Summary struct {
 // Unpriced reports whether a stored record is a $0 call that should have cost
 // something: it carries tokens, its model is billable, and its cost is zero.
 func Unpriced(r model.PricedRecord) bool {
-	return model.Billable(r.Model) && r.Cost.ListPriceUSD == 0 && r.Usage.HasTokens()
+	return model.Priced(r.BackendKind) && model.Billable(r.Model) && r.Cost.ListPriceUSD == 0 && r.Usage.HasTokens()
 }
 
-// Summarize computes period statistics from priced records. Totals include
-// every record; day-based metrics (active days, peak, projection) ignore
+// Summarize computes period statistics from the records a scope counts (recs)
+// and reports what it left out (out) by kind. Totals include every in-scope
+// record; day-based metrics (active days, peak, projection) ignore
 // records with no timestamp. Days are bucketed in loc. The 30-day projection
 // is the average cost per active day × 30.
-func Summarize(recs []model.PricedRecord, loc *time.Location) Summary {
+func Summarize(recs, out []model.PricedRecord, loc *time.Location) Summary {
 	dayRows, _ := Aggregate(recs, []Dimension{ByDay}, loc)
-	s := Summary{UnpricedModels: map[string]int{}}
+	s := Summary{UnpricedModels: map[string]int{}, Excluded: Excluded(out)}
 	for _, r := range recs {
+		if r.LocationAssumed {
+			s.LocationAssumedRecords++
+		}
 		if Unpriced(r) {
 			s.UnpricedRecords++
 			s.UnpricedModels[r.Model]++

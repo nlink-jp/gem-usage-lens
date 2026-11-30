@@ -31,7 +31,7 @@ func TestAggregateCarriesToolPrompt(t *testing.T) {
 	if rows[0].ToolPromptTokens != 500 || rows[0].TotalTokens != 610 {
 		t.Fatalf("%+v", rows[0])
 	}
-	if s := Summarize([]model.PricedRecord{r}, time.UTC); s.ToolPromptTokens != 500 || s.ChecksumMismatches != 0 {
+	if s := Summarize([]model.PricedRecord{r}, nil, time.UTC); s.ToolPromptTokens != 500 || s.ChecksumMismatches != 0 {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -126,7 +126,7 @@ func TestSortRows(t *testing.T) {
 }
 
 func TestSummarizeAndUnpriced(t *testing.T) {
-	s := Summarize(sample(), time.UTC)
+	s := Summarize(sample(), nil, time.UTC)
 	if s.FirstDay != "2026-09-01" || s.LastDay != "2026-09-03" || s.ActiveDays != 2 || s.Records != 3 {
 		t.Fatalf("%+v", s)
 	}
@@ -151,7 +151,7 @@ func TestSummarizeAndUnpriced(t *testing.T) {
 	if Unpriced(rec("2026-09-01T00:00:00Z", "s", "m", model.SourceMain, model.Usage{}, 0, false)) {
 		t.Fatal("no tokens is not unpriced")
 	}
-	empty := Summarize(nil, time.UTC)
+	empty := Summarize(nil, nil, time.UTC)
 	if empty.UnpricedModels == nil {
 		t.Fatal("UnpricedModels must never be nil (JSON contract: {} not null)")
 	}
@@ -159,7 +159,7 @@ func TestSummarizeAndUnpriced(t *testing.T) {
 
 func TestSummarizeCountsChecksumMismatches(t *testing.T) {
 	bad := rec("2026-09-01T00:00:00Z", "s", "m", model.SourceMain, model.Usage{Prompt: 10, Output: 1, Total: 99}, 0.1, false)
-	if s := Summarize([]model.PricedRecord{bad}, time.UTC); s.ChecksumMismatches != 1 {
+	if s := Summarize([]model.PricedRecord{bad}, nil, time.UTC); s.ChecksumMismatches != 1 {
 		t.Fatalf("%+v", s)
 	}
 }

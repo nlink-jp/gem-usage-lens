@@ -350,7 +350,7 @@ func runReport(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	since := fs.String("since", "", `start of range (2026-09-01 | 7d | today | month)`)
 	until := fs.String("until", "", "end of range (inclusive date)")
-	groupBy := fs.String("group-by", "day", "hour|day|week|month|session|project|model|source (comma-separated)")
+	groupBy := fs.String("group-by", "day", aggregate.DimensionValues+" (comma-separated)")
 	source := fs.String("source", "", "filter by call source (main|risk|compact|web_search|...)")
 	modelFilter := fs.String("model", "", "filter by model id (substring)")
 	projectFilter := fs.String("project", "", "filter by project path (substring)")
@@ -422,7 +422,7 @@ func runReport(args []string) error {
 		return nil
 
 	case *summary:
-		s := aggregate.Summarize(recs, loc)
+		s := aggregate.Summarize(recs, nil, loc)
 		if *asJSON {
 			return printJSON(s)
 		}
