@@ -60,6 +60,9 @@ make vet        # host + GOOS=windows + GOOS=linux
 - ADR-0002 reading nagent's transcripts:
   [`docs/en/adr/0002-read-nagent-transcripts.md`](docs/en/adr/0002-read-nagent-transcripts.md) /
   [`docs/ja/adr/0002-read-nagent-transcripts.ja.md`](docs/ja/adr/0002-read-nagent-transcripts.ja.md)
+  — detailed design and development plan:
+  [`docs/en/nagent-support-design.md`](docs/en/nagent-support-design.md) /
+  [`docs/ja/nagent-support-design.ja.md`](docs/ja/nagent-support-design.ja.md)
 
 The RFPs are a dated record (2026-09-02). Their price figures — including
 "Vertex grounding is $35 per 1,000" — are superseded; `core/pricing/table.go`

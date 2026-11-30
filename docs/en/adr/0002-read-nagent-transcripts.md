@@ -73,7 +73,7 @@ As of 2026-11-30: 15 files, 42 usage records (21 kind=vertex, 21 kind=openai).
      a new `--nagent-sessions-root`.
    - A missing root is not an error, so a machine that runs only one of the two
      works as it is. `verify` fails only when neither root has a transcript (today
-     it fails at zero; `cmd/commands.go:873-875`).
+     it fails at zero; `cmd/commands.go:786-788`).
    - **The two roots must not overlap.** Both are resolved through symlinks and
      compared; when they are the same or one lies inside the other, `ingest` and
      `doctor` fail. Overlapping roots would count one file twice under two keys.
@@ -101,8 +101,12 @@ As of 2026-11-30: 15 files, 42 usage records (21 kind=vertex, 21 kind=openai).
    root, so this reading is right for it. Up to v0.2.5, though, nagent's records
    could be ingested as gem-agent records by pointing `--sessions-root` or config
    at nagent's root; such rows are not read again by a new build, because their
-   `ingest_state` is at end of file. `doctor` reports a store that has
-   `ingest_state` for files under the nagent root but no `nagent:` row.
+   `ingest_state` is at end of file. `doctor` counts the rows whose `runtime` is
+   gem-agent (NULL included) and whose session ID equals the file name (a UUID)
+   of a transcript under the nagent root, and reports when there is one or more.
+   Session IDs are UUIDs, so the two runtimes never match by chance. The report
+   does not go away while a new build keeps ingesting nagent's records (revised
+   2026-11-30; see "Revisions" below).
 
 4. **Price only Vertex calls.** Each record's `backend_kind` is resolved in order:
    1. the usage record's `backend_kind`;
@@ -261,6 +265,19 @@ As of 2026-11-30: 15 files, 42 usage records (21 kind=vertex, 21 kind=openai).
 - **H. Propose `location` in the header's `uses` to nagent.** The header is not
   rewritten at a resume, so calls after a resume that changed the region would
   still get a stale value. Writing it in the usage record is right in every case.
+
+## Revisions
+
+- **2026-11-30 (the day of acceptance)**: decision 3's detection of mis-ingested
+  records changed from "the nagent root has `ingest_state` and there is no
+  `nagent:` row" to matching session IDs, after a finding of the independent pass
+  over the detailed design. Under the earlier condition, once a new build ingested
+  any nagent record the second half turned false, and the report vanished while the
+  mis-ingested rows stayed (the GUI ingests every minute, so almost at once). It
+  also reported a store with no mis-ingest when the nagent root held only files
+  without usage records. The author's decision.
+- **Same day**: decision 1's line citation corrected to the current code
+  (`cmd/commands.go:786-788`).
 
 ## References
 

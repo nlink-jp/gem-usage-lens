@@ -185,4 +185,7 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - ADR-0002 reading nagent's transcripts:
   [en](docs/en/adr/0002-read-nagent-transcripts.md) /
   [ja](docs/ja/adr/0002-read-nagent-transcripts.ja.md)
+  — detailed design and development plan:
+  [en](docs/en/nagent-support-design.md) /
+  [ja](docs/ja/nagent-support-design.ja.md)
 - gem-agent ADR-0057 (accounting records) and ADR-0022 (`GEMAGENT_STATE_DIR`)
