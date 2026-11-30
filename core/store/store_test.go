@@ -331,3 +331,34 @@ func TestCountGemAgentRowsBySession(t *testing.T) {
 		t.Fatalf("chunked: %d %v", n, err)
 	}
 }
+
+// The rows doctor looks for were written by v0.2.5, before the runtime column
+// existed: after migration their runtime is NULL, not 'gem-agent'. The count
+// must take NULL as gem-agent's (ADR-0002 decision 3, as revised).
+func TestCountGemAgentRowsBySessionSeesPreMigrationRows(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `CREATE TABLE usage_records (record_key TEXT PRIMARY KEY, ts INTEGER, host TEXT, session_id TEXT,
+	 project TEXT, model TEXT, source TEXT, location TEXT, prompt_tokens INTEGER, output_tokens INTEGER,
+	 thoughts_tokens INTEGER, cached_tokens INTEGER, total_tokens INTEGER, checksum_ok INTEGER, partial INTEGER,
+	 cost_usd REAL, ingested_at INTEGER, tool_prompt_tokens INTEGER);
+	 INSERT INTO usage_records VALUES ('projects/x/u1.jsonl@1', 1, 'h', 'u1', '/p', 'gemini-4-neon', 'main', '',
+	 10, 1, 0, 0, 11, 1, 0, 0.1, 1, 0);
+	 INSERT INTO usage_records VALUES ('projects/x/u1.jsonl@2', 2, 'h', 'u1', '/p', 'gemini-4-neon', 'risk', '',
+	 10, 1, 0, 0, 11, 1, 0, 0.1, 1, 0);`
+	if _, err := db.Exec(old); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if n, err := st.CountGemAgentRowsBySession([]string{"u1"}); err != nil || n != 2 {
+		t.Fatalf("pre-migration rows (runtime NULL) are gem-agent's: %d %v", n, err)
+	}
+}

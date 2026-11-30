@@ -179,13 +179,22 @@ func TestRepriceLeavesNonVertexAtZeroAndUsesTheStoredRegion(t *testing.T) {
 		t.Fatalf("a local model is not a missing price: %+v", res.UnknownModels)
 	}
 	recs, _ := st.Query(store.Filter{})
+	assumed := 0
 	for _, r := range recs {
+		if r.LocationAssumed {
+			assumed++
+		}
 		if r.BackendKind == "openai" && r.Cost.ListPriceUSD != 0 {
 			t.Fatalf("non-Vertex row priced: %+v", r)
 		}
 		if r.LocationAssumed && r.Model == "gemini-3.7-flash" && math.Abs(r.Cost.ListPriceUSD-0.75) > 1e-9 {
 			t.Fatalf("an assumed region stays global: %+v", r)
 		}
+	}
+	// The Vertex risk call and the unknown-kind call keep their mark: a
+	// reprice that cleared it would leave nothing above to check.
+	if assumed != 2 {
+		t.Fatalf("assumed rows after reprice: %d, want 2", assumed)
 	}
 }
 
