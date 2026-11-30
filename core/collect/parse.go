@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nlink-jp/gem-usage-lens/core/model"
@@ -27,6 +28,9 @@ type Header struct {
 	Model    string
 	Project  string
 	Location string
+	// Uses is nagent's assignment per purpose (nagent design §6.3); empty
+	// for gem-agent.
+	Uses []model.Use
 }
 
 // FileStats counts what one parse pass saw, for `verify` and `doctor`.
@@ -39,6 +43,46 @@ type FileStats struct {
 	// ToolPromptDerived counts records whose tool-use prompt tokens were not
 	// written by gem-agent and were filled from the checksum remainder.
 	ToolPromptDerived int
+	// KindUnknown counts records whose backend kind could not be resolved
+	// (priced as Vertex); LocationAssumed counts Vertex records whose region
+	// the transcript did not say (priced as global). ADR-0002 decisions 4, 6.
+	KindUnknown     int
+	LocationAssumed int
+}
+
+// ParseState is what an incremental parse must remember about a file between
+// passes: where its first `resumed` record is (ADR-0002 decision 6; design
+// §2.2). An ingest pass reads only appended bytes, so a resume read in an
+// earlier pass would otherwise be invisible to the next one. Known false means
+// "not known yet"; Known with FirstResumed -1 means "there is none".
+type ParseState struct {
+	FirstResumed int64
+	Known        bool
+}
+
+// NoResume is the state of a file known to have no resume yet.
+var NoResume = ParseState{FirstResumed: -1, Known: true}
+
+// FileRef names a transcript for parsing: the runtime whose root holds it and
+// the base its record keys start with.
+type FileRef struct {
+	Runtime string
+	KeyBase string
+}
+
+// Ref is the FileRef for path under this root: the root's key prefix plus the
+// path relative to it (ADR-0002 decision 2).
+func (r Root) Ref(path string) FileRef {
+	return FileRef{Runtime: r.Name, KeyBase: r.KeyPrefix + RelKey(r.Path, path)}
+}
+
+// Skips reports whether path is a file this root does not read: under
+// gem-agent's root, a relative path that starts with nagent's key prefix
+// would produce nagent's key form, so it is counted and left alone rather
+// than risk a collision (ADR-0002 decision 2). gem-agent never writes such a
+// name.
+func (r Root) Skips(path string) bool {
+	return r.Name == model.RuntimeGemAgent && strings.HasPrefix(RelKey(r.Path, path), NagentKeyPrefix)
 }
 
 // rawLine mirrors the envelope of every transcript record. Unknown fields
@@ -51,23 +95,39 @@ type rawLine struct {
 }
 
 type rawHeader struct {
-	Schema   int    `json:"schema"`
-	Version  string `json:"version"`
-	Model    string `json:"model"`
-	Project  string `json:"project"`
-	Location string `json:"location"`
+	Schema   int      `json:"schema"`
+	Version  string   `json:"version"`
+	Model    string   `json:"model"`
+	Project  string   `json:"project"`
+	Location string   `json:"location"`
+	Uses     []rawUse `json:"uses"`
+}
+
+// rawUse is one entry of a nagent header's `uses`. Location is not written by
+// nagent today (nlink-jp/nagent#1); it is read when present.
+type rawUse struct {
+	Purpose     string `json:"purpose"`
+	Backend     string `json:"backend"`
+	BackendKind string `json:"backend_kind"`
+	Location    string `json:"location"`
 }
 
 // rawUsage covers the ADR-0057 accounting record and the legacy side-call
 // records (summary_usage etc.), which carry prompt/output and sometimes a
 // model but never thoughts/cached/total.
 type rawUsage struct {
-	Source   string `json:"source"`
-	Model    string `json:"model"`
-	Prompt   int64  `json:"prompt"`
-	Output   int64  `json:"output"`
-	Thoughts int64  `json:"thoughts"`
-	Cached   int64  `json:"cached"`
+	Source string `json:"source"`
+	// Purpose, Backend and BackendKind are nagent's (design §6.3); Location
+	// is read when present (nlink-jp/nagent#1). All empty for gem-agent.
+	Purpose     string `json:"purpose"`
+	Backend     string `json:"backend"`
+	BackendKind string `json:"backend_kind"`
+	Location    string `json:"location"`
+	Model       string `json:"model"`
+	Prompt      int64  `json:"prompt"`
+	Output      int64  `json:"output"`
+	Thoughts    int64  `json:"thoughts"`
+	Cached      int64  `json:"cached"`
 	// ToolPrompt is a pointer on purpose (gem-agent ADR-0066 §1): the key is
 	// written always from v0.62.0, zero included, so its ABSENCE is the one
 	// signal that the record predates the bucket and the remainder should be
@@ -102,58 +162,110 @@ func parseHeader(line []byte) Header {
 	if err := json.Unmarshal(raw.Data, &h); err != nil {
 		return Header{}
 	}
-	return Header{Found: true, Schema: h.Schema, Version: h.Version, Model: h.Model, Project: h.Project, Location: h.Location}
+	hdr := Header{Found: true, Schema: h.Schema, Version: h.Version, Model: h.Model, Project: h.Project, Location: h.Location}
+	for _, u := range h.Uses {
+		hdr.Uses = append(hdr.Uses, model.Use{Purpose: u.Purpose, Backend: u.Backend, BackendKind: u.BackendKind, Location: u.Location})
+	}
+	return hdr
 }
 
 // ParseFile parses a whole transcript from the start.
-func ParseFile(path, relKey, host string) ([]model.UsageRecord, FileStats, error) {
-	recs, st, _, err := ParseFrom(path, relKey, 0, host)
+func ParseFile(path string, ref FileRef, host string) ([]model.UsageRecord, FileStats, error) {
+	recs, st, _, _, err := ParseFrom(path, ref, 0, ParseState{}, host)
 	return recs, st, err
 }
 
 // ParseFrom reads a transcript starting at byte offset and returns its usage
-// records, the parse statistics, and the new offset to persist. Transcripts
-// are append-only JSONL, so a previously recorded offset lands on a line
-// boundary; a file that has shrunk below offset (rewritten) is re-read from
-// the start. Only complete lines advance the offset: a torn last line — a
-// record gem-agent was still writing — is left for the next pass, so it is
-// neither lost nor counted twice.
+// records, the parse statistics, the new offset to persist and the parse
+// state to persist with it. Transcripts are append-only JSONL, so a
+// previously recorded offset lands on a line boundary; a file that has shrunk
+// below offset (rewritten) is re-read from the start. Only complete lines
+// advance the offset: a torn last line — a record the runtime was still
+// writing — is left for the next pass, so it is neither lost nor counted twice.
 //
-// relKey prefixes every record's Key (see model.UsageRecord.Key); host stamps
-// provenance. The header is re-read on every pass because a legacy record
-// takes its model from it, and an incremental pass never sees line one.
-func ParseFrom(path, relKey string, offset int64, host string) (recs []model.UsageRecord, st FileStats, newOffset int64, err error) {
+// ref names the runtime and the key base (see model.UsageRecord.Key); host
+// stamps provenance. The header is re-read on every pass because a legacy
+// record takes its model from it, and an incremental pass never sees line one.
+//
+// ps is the state stored for the file. Reading from 0 — a new file, or one
+// that shrank — discards it and starts with no resume. Reading from further in
+// with an unknown state (a file first read before ADR-0002) scans [0, offset)
+// once for nagent; gem-agent's records never use the resume position, so its
+// files are not scanned (design §2.2).
+func ParseFrom(path string, ref FileRef, offset int64, ps ParseState, host string) (recs []model.UsageRecord, st FileStats, newOffset int64, newState ParseState, err error) {
 	hdr, err := ReadHeader(path)
 	if err != nil {
-		return nil, st, 0, err
+		return nil, st, 0, ps, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, st, 0, err
+		return nil, st, 0, ps, err
 	}
 	defer f.Close()
 
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, st, 0, err
+		return nil, st, 0, ps, err
 	}
 	size := fi.Size()
 	if offset < 0 || offset > size {
 		offset = 0
 	}
+	switch {
+	case offset == 0 || ref.Runtime != model.RuntimeNagent:
+		ps = NoResume
+	case !ps.Known:
+		first, err := scanFirstResumed(f, offset)
+		if err != nil {
+			return nil, st, 0, ps, err
+		}
+		ps = ParseState{FirstResumed: first, Known: true}
+	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, st, 0, err
+			return nil, st, 0, ps, err
 		}
 	}
-	recs, st, consumed, err := parseReader(f, hdr, relKey, SessionID(path), host, offset)
-	return recs, st, offset + consumed, err
+	sess := model.SessionFacts{Runtime: ref.Runtime, Location: hdr.Location, Uses: hdr.Uses, FirstResumed: ps.FirstResumed}
+	recs, st, consumed, err := parseReader(f, hdr, &sess, ref, SessionID(path), host, offset)
+	return recs, st, offset + consumed, ParseState{FirstResumed: sess.FirstResumed, Known: true}, err
 }
+
+// scanFirstResumed returns the offset of the first `resumed` record that
+// starts before limit, or -1. It reads from the start of r and leaves r
+// positioned wherever it stopped; the caller seeks afterwards.
+func scanFirstResumed(r io.ReadSeeker, limit int64) (int64, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return -1, err
+	}
+	br := bufio.NewReaderSize(r, 256*1024)
+	var pos int64
+	for pos < limit {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return -1, nil // EOF before limit: nothing more to find
+		}
+		start := pos
+		pos += int64(len(line))
+		if len(line) > maxLineBytes || !bytes.Contains(line, []byte(`"resumed"`)) {
+			continue
+		}
+		var raw rawLine
+		if json.Unmarshal(bytes.TrimSpace(line), &raw) == nil && raw.Kind == kindResumed {
+			return start, nil
+		}
+	}
+	return -1, nil
+}
+
+// kindResumed is the record a nagent (and gem-agent) resume appends.
+const kindResumed = "resumed"
 
 // parseReader is the testable core of ParseFrom. start is the absolute byte
 // offset of the reader's first byte, used to key records; consumed is how many
-// bytes of complete lines were processed.
-func parseReader(r io.Reader, hdr Header, relKey, sessionID, host string, start int64) (recs []model.UsageRecord, st FileStats, consumed int64, err error) {
+// bytes of complete lines were processed. sess carries what the header said
+// and is updated when a nagent file's first resume goes by.
+func parseReader(r io.Reader, hdr Header, sess *model.SessionFacts, ref FileRef, sessionID, host string, start int64) (recs []model.UsageRecord, st FileStats, consumed int64, err error) {
 	br := bufio.NewReaderSize(r, 256*1024)
 	var pos int64
 	for {
@@ -175,7 +287,7 @@ func parseReader(r io.Reader, hdr Header, relKey, sessionID, host string, start 
 		if len(line) > maxLineBytes {
 			continue
 		}
-		if rec, ok := parseLine(line, hdr, relKey, sessionID, host, lineStart, &st); ok {
+		if rec, ok := parseLine(line, hdr, sess, ref, sessionID, host, lineStart, &st); ok {
 			recs = append(recs, rec)
 		}
 	}
@@ -184,7 +296,7 @@ func parseReader(r io.Reader, hdr Header, relKey, sessionID, host string, start 
 
 // parseLine turns one transcript line into a record when it is an
 // accounting record. It also recognises the pre-ADR-0057 shapes.
-func parseLine(line []byte, hdr Header, relKey, sessionID, host string, lineStart int64, st *FileStats) (model.UsageRecord, bool) {
+func parseLine(line []byte, hdr Header, sess *model.SessionFacts, ref FileRef, sessionID, host string, lineStart int64, st *FileStats) (model.UsageRecord, bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return model.UsageRecord{}, false
@@ -198,6 +310,11 @@ func parseLine(line []byte, hdr Header, relKey, sessionID, host string, lineStar
 	var src model.Source
 	var partial bool
 	switch raw.Kind {
+	case kindResumed:
+		if sess.Runtime == model.RuntimeNagent && sess.FirstResumed < 0 {
+			sess.FirstResumed = lineStart
+		}
+		return model.UsageRecord{}, false
 	case "usage":
 		if err := json.Unmarshal(raw.Data, &u); err != nil {
 			return model.UsageRecord{}, false
@@ -242,18 +359,33 @@ func parseLine(line []byte, hdr Header, relKey, sessionID, host string, lineStar
 	if !usage.ChecksumOK() {
 		st.ChecksumMismatch++
 	}
+	facts := model.RecordFacts{Purpose: u.Purpose, Backend: u.Backend, BackendKind: u.BackendKind, Location: u.Location, Offset: lineStart}
+	kind := model.ResolveKind(facts, *sess)
+	if kind == model.KindUnknown {
+		st.KindUnknown++
+	}
+	location, assumed := model.ResolveLocation(kind, facts, *sess)
+	if assumed {
+		st.LocationAssumed++
+	}
 	st.Records++
 	return model.UsageRecord{
-		Key:       relKey + "@" + strconv.FormatInt(lineStart, 10),
+		Key:       ref.KeyBase + "@" + strconv.FormatInt(lineStart, 10),
 		Timestamp: parseTime(raw.TS),
 		Host:      host,
 		SessionID: sessionID,
 		Project:   hdr.Project,
 		Model:     u.Model,
 		Source:    src,
-		Location:  hdr.Location,
-		Partial:   partial,
-		Usage:     usage,
+		Runtime:   ref.Runtime,
+		Backend:   u.Backend,
+		// BackendKind is stored as resolved, so a later reprice prices from
+		// the same decision without the transcript (design §2.4).
+		BackendKind:     kind,
+		Location:        location,
+		LocationAssumed: assumed,
+		Partial:         partial,
+		Usage:           usage,
 	}, true
 }
 

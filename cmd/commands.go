@@ -823,7 +823,7 @@ func runVerify(args []string) error {
 			row.HeaderFound = hdr.Found
 			row.Location = hdr.Location
 		}
-		recs, st, perr := collect.ParseFile(path, collect.RelKey(root, path), host)
+		recs, st, perr := collect.ParseFile(path, collect.GemAgentRoot(root, collect.OriginDefault).Ref(path), host)
 		if perr != nil {
 			row.Error = perr.Error()
 		}

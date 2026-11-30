@@ -74,7 +74,7 @@ func Run(st store.Store, root string, tbl pricing.Table, host string) (Result, e
 		if err != nil {
 			return res, err
 		}
-		recs, stats, newOffset, err := collect.ParseFrom(path, collect.RelKey(root, path), offset, host)
+		recs, stats, newOffset, _, err := collect.ParseFrom(path, collect.GemAgentRoot(root, collect.OriginDefault).Ref(path), offset, collect.ParseState{}, host)
 		if err != nil {
 			res.FileErrors++
 			continue

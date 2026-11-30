@@ -18,6 +18,11 @@ const modernLines = header +
 	`{"ts":"2026-09-01T00:32:00+09:00","kind":"web_search","data":{"query":"x","sources":10}}` + "\n" +
 	`{"ts":"2026-09-01T00:32:01+09:00","kind":"usage","data":{"source":"web_search","model":"gemini-3.5-flash-lite","prompt":47,"output":617,"thoughts":0,"cached":0,"total":664}}` + "\n"
 
+// gemRef names a gem-agent transcript with the given key base.
+func gemRef(keyBase string) FileRef {
+	return FileRef{Runtime: model.RuntimeGemAgent, KeyBase: keyBase}
+}
+
 func writeTemp(t *testing.T, name, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
@@ -29,7 +34,7 @@ func writeTemp(t *testing.T, name, content string) string {
 
 func TestParseModernTranscript(t *testing.T) {
 	p := writeTemp(t, "20260901-003108.jsonl", modernLines)
-	recs, st, err := ParseFile(p, "projects/x/20260901-003108.jsonl", "host1")
+	recs, st, err := ParseFile(p, gemRef("projects/x/20260901-003108.jsonl"), "host1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +76,7 @@ func TestParseLegacyTranscript(t *testing.T) {
 		`{"ts":"2026-08-28T00:07:40+09:00","kind":"web_search","data":{"output":617,"prompt":47,"query":"q","sources":10}}` + "\n" +
 		`{"ts":"2026-08-28T00:07:41+09:00","kind":"auto_decision","data":{"tier":"review"}}` + "\n"
 	p := writeTemp(t, "20260828-000636.jsonl", legacy)
-	recs, st, err := ParseFile(p, "20260828-000636.jsonl", "h")
+	recs, st, err := ParseFile(p, gemRef("20260828-000636.jsonl"), "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +110,7 @@ func TestParseChecksumMismatchCounted(t *testing.T) {
 	// a mismatch (a total above them is the tool-prompt bucket, derived).
 	bad := header + `{"ts":"2026-09-01T00:31:43+09:00","kind":"usage","data":{"source":"main","model":"gemini-3.7-flash","prompt":10,"output":5,"thoughts":5,"cached":0,"total":7}}` + "\n"
 	p := writeTemp(t, "s.jsonl", bad)
-	recs, st, err := ParseFile(p, "s.jsonl", "h")
+	recs, st, err := ParseFile(p, gemRef("s.jsonl"), "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +130,7 @@ func TestParseDerivesToolPromptFromTotal(t *testing.T) {
 		`{"ts":"2026-09-01T08:52:29+09:00","kind":"usage","data":{"source":"web_fetch","model":"gemini-3.5-flash-lite","prompt":1200,"output":900,"thoughts":40,"cached":0,"total":9140}}` + "\n" +
 		`{"ts":"2026-09-01T08:52:30+09:00","kind":"usage","data":{"source":"web_fetch","model":"gemini-3.5-flash-lite","prompt":1200,"output":900,"thoughts":40,"cached":0,"tool_prompt":7000,"total":9140}}` + "\n"
 	p := writeTemp(t, "s.jsonl", lines)
-	recs, st, err := ParseFile(p, "s.jsonl", "h")
+	recs, st, err := ParseFile(p, gemRef("s.jsonl"), "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +157,7 @@ func TestParseTrustsAnExplicitZeroToolPrompt(t *testing.T) {
 		`{"ts":"2026-09-03T00:00:01+09:00","kind":"usage","data":{"source":"web_fetch","model":"gemini-3.5-flash-lite","prompt":186,"output":430,"thoughts":0,"cached":0,"tool_prompt":0,"total":1707}}` + "\n" +
 		`{"ts":"2026-09-03T00:00:02+09:00","kind":"usage","data":{"source":"main","model":"gemini-3.7-flash","prompt":57754,"output":57,"thoughts":165,"cached":0,"tool_prompt":0,"total":57976}}` + "\n"
 	p := writeTemp(t, "s.jsonl", lines)
-	recs, st, err := ParseFile(p, "s.jsonl", "h")
+	recs, st, err := ParseFile(p, gemRef("s.jsonl"), "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +174,7 @@ func TestParseTrustsAnExplicitZeroToolPrompt(t *testing.T) {
 
 func TestParseFromResumesAtOffsetAndLeavesTornLine(t *testing.T) {
 	p := writeTemp(t, "s.jsonl", modernLines)
-	recs, _, off, err := ParseFrom(p, "s.jsonl", 0, "h")
+	recs, _, off, _, err := ParseFrom(p, gemRef("s.jsonl"), 0, ParseState{}, "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +192,7 @@ func TestParseFromResumesAtOffsetAndLeavesTornLine(t *testing.T) {
 	f.WriteString(appended + torn)
 	f.Close()
 
-	recs2, _, off2, err := ParseFrom(p, "s.jsonl", off, "h")
+	recs2, _, off2, _, err := ParseFrom(p, gemRef("s.jsonl"), off, ParseState{}, "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +212,7 @@ func TestParseFromResumesAtOffsetAndLeavesTornLine(t *testing.T) {
 	f, _ = os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
 	f.WriteString(`put":1,"thoughts":0,"cached":0,"total":2}}` + "\n")
 	f.Close()
-	recs3, _, off3, err := ParseFrom(p, "s.jsonl", off2, "h")
+	recs3, _, off3, _, err := ParseFrom(p, gemRef("s.jsonl"), off2, ParseState{}, "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +227,7 @@ func TestParseFromResumesAtOffsetAndLeavesTornLine(t *testing.T) {
 
 func TestParseFromRereadsWhenFileShrank(t *testing.T) {
 	p := writeTemp(t, "s.jsonl", modernLines)
-	recs, _, _, err := ParseFrom(p, "s.jsonl", int64(len(modernLines))+500, "h")
+	recs, _, _, _, err := ParseFrom(p, gemRef("s.jsonl"), int64(len(modernLines))+500, ParseState{}, "h")
 	if err != nil {
 		t.Fatal(err)
 	}
