@@ -48,8 +48,9 @@ func openStore() (store.Store, string, error) {
 // registered together so the precedence (flags > config file > defaults) is
 // applied identically everywhere.
 type configFlags struct {
-	path         *string
-	sessionsRoot *string
+	path               *string
+	sessionsRoot       *string
+	nagentSessionsRoot *string
 }
 
 func registerConfigFlags(fs *flag.FlagSet, withRoot bool) *configFlags {
@@ -58,6 +59,7 @@ func registerConfigFlags(fs *flag.FlagSet, withRoot bool) *configFlags {
 	}
 	if withRoot {
 		cf.sessionsRoot = fs.String("sessions-root", "", "override the gem-agent sessions root")
+		cf.nagentSessionsRoot = fs.String("nagent-sessions-root", "", "override the nagent sessions root")
 	}
 	return cf
 }
@@ -84,7 +86,20 @@ func (cf *configFlags) roots(cfg *config.Config) ([]collect.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resolveRoots(g, n, cfg, deref(cf.sessionsRoot), ""), nil
+	return resolveRoots(g, n, cfg, deref(cf.sessionsRoot), deref(cf.nagentSessionsRoot)), nil
+}
+
+// readRoots resolves both roots and refuses overlapping ones, which would
+// count one file twice (ADR-0002 decision 1; design §2.1).
+func (cf *configFlags) readRoots(cfg *config.Config) ([]collect.Root, error) {
+	roots, err := cf.roots(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := collect.CheckOverlap(roots[0], roots[1]); err != nil {
+		return nil, err
+	}
+	return roots, nil
 }
 
 // resolveRoots applies the documented precedence — flag > config > the
@@ -205,7 +220,7 @@ func runIngest(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := cf.root(cfg)
+	roots, err := cf.readRoots(cfg)
 	if err != nil {
 		return err
 	}
@@ -217,12 +232,20 @@ func runIngest(args []string) error {
 	}
 	defer st.Close()
 
-	res, err := ingest.Run(st, root, pricingTable(cfg), host)
+	res, err := ingest.Run(st, roots, pricingTable(cfg), host)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("ingest complete → %s\n", dbPath)
-	fmt.Printf("  files scanned: %d\n", res.FilesScanned)
+	fmt.Printf("  files scanned: %d", res.FilesScanned)
+	for i, r := range roots {
+		sep := ", "
+		if i == 0 {
+			sep = " ("
+		}
+		fmt.Printf("%s%s %d", sep, r.Name, res.ScannedByRoot[r.Name])
+	}
+	fmt.Println(")")
 	fmt.Printf("  files changed: %d\n", res.FilesChanged)
 	fmt.Printf("  new records:   %d\n", res.NewRecords)
 	if res.Legacy > 0 {
@@ -240,8 +263,29 @@ func runIngest(args []string) error {
 	if res.FileErrors > 0 {
 		fmt.Printf("  file errors:   %d (skipped)\n", res.FileErrors)
 	}
+	if res.SkippedFiles > 0 {
+		fmt.Printf("  not read:      %d file(s) under the gem-agent root named like nagent's keys (%q…)\n", res.SkippedFiles, collect.NagentKeyPrefix)
+	}
 	printUnknownModels(os.Stderr, res.UnknownModels)
-	return nil
+	return rootErrors(res.RootErrors)
+}
+
+// rootErrors turns the roots whose listing failed into one error, so the
+// command exits non-zero after ingesting the others (design §2.5).
+func rootErrors(errs map[string]string) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(errs))
+	for name := range errs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, len(names))
+	for i, name := range names {
+		parts[i] = name + ": " + errs[name]
+	}
+	return fmt.Errorf("could not read every sessions root (the others were ingested) — %s", strings.Join(parts, "; "))
 }
 
 // printUnknownModels warns about models that carry tokens but no price.
@@ -904,7 +948,7 @@ func runWatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := cf.root(cfg)
+	roots, err := cf.readRoots(cfg)
 	if err != nil {
 		return err
 	}
@@ -917,9 +961,12 @@ func runWatch(args []string) error {
 	tbl := pricingTable(cfg)
 
 	tick := func() (newRecs, count int, total float64, err error) {
-		res, err := ingest.Run(st, root, tbl, host)
+		res, err := ingest.Run(st, roots, tbl, host)
 		if err != nil {
 			return 0, 0, 0, err
+		}
+		if err := rootErrors(res.RootErrors); err != nil {
+			fmt.Fprintf(os.Stderr, "ingest: %v\n", err)
 		}
 		recs, err := st.Query(store.Filter{})
 		if err != nil {
@@ -932,7 +979,7 @@ func runWatch(args []string) error {
 	}
 	stamp := func() string { return time.Now().Format("15:04:05") }
 
-	fmt.Printf("watching %s (interval %s, Ctrl-C to stop) → %s\n", root, interval, dbPath)
+	fmt.Printf("watching %s and %s (interval %s, Ctrl-C to stop) → %s\n", roots[0].Path, roots[1].Path, interval, dbPath)
 	_, count, total, err := tick()
 	if err != nil {
 		return err

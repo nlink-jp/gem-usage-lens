@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nlink-jp/gem-usage-lens/core/collect"
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 	"github.com/nlink-jp/gem-usage-lens/core/pricing"
 	"github.com/nlink-jp/gem-usage-lens/core/store"
@@ -14,6 +15,11 @@ import (
 const header = `{"ts":"2026-09-01T00:31:08+09:00","kind":"session","data":{"schema":2,"version":"v0.58.0","model":"gemini-3.7-flash","project":"/work/proj","location":"global"}}` + "\n"
 const round = `{"ts":"2026-09-01T00:31:43+09:00","kind":"usage","data":{"source":"main","model":"gemini-3.7-flash","prompt":1000000,"output":0,"thoughts":0,"cached":0,"total":1000000}}` + "\n"
 const unknown = `{"ts":"2026-09-01T00:32:43+09:00","kind":"usage","data":{"source":"main","model":"gemini-99","prompt":10,"output":1,"thoughts":0,"cached":0,"total":11}}` + "\n"
+
+// gemOnly is the root list of a machine that ran gem-agent alone.
+func gemOnly(root string) []collect.Root {
+	return []collect.Root{collect.GemAgentRoot(root, collect.OriginDefault)}
+}
 
 func setup(t *testing.T) (store.Store, string, string) {
 	t.Helper()
@@ -32,7 +38,7 @@ func setup(t *testing.T) (store.Store, string, string) {
 
 func TestRunIsIncrementalAndIdempotent(t *testing.T) {
 	st, root, p := setup(t)
-	res, err := Run(st, root, pricing.Default(), "h")
+	res, err := Run(st, gemOnly(root), pricing.Default(), "h")
 	if err != nil || res.FilesScanned != 1 || res.FilesChanged != 1 || res.NewRecords != 1 || len(res.UnknownModels) != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -41,7 +47,7 @@ func TestRunIsIncrementalAndIdempotent(t *testing.T) {
 		t.Fatalf("%+v", recs)
 	}
 	// Nothing new → nothing changes.
-	res, _ = Run(st, root, pricing.Default(), "h")
+	res, _ = Run(st, gemOnly(root), pricing.Default(), "h")
 	if res.FilesChanged != 0 || res.NewRecords != 0 {
 		t.Fatalf("second run: %+v", res)
 	}
@@ -50,7 +56,7 @@ func TestRunIsIncrementalAndIdempotent(t *testing.T) {
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
 	f.WriteString(unknown)
 	f.Close()
-	res, _ = Run(st, root, pricing.Default(), "h")
+	res, _ = Run(st, gemOnly(root), pricing.Default(), "h")
 	if res.NewRecords != 1 || res.UnknownModels["gemini-99"] != 1 {
 		t.Fatalf("third run: %+v", res)
 	}
@@ -62,9 +68,9 @@ func TestRunIsIncrementalAndIdempotent(t *testing.T) {
 
 func TestRowsOutliveSourceFile(t *testing.T) {
 	st, root, p := setup(t)
-	Run(st, root, pricing.Default(), "h")
+	Run(st, gemOnly(root), pricing.Default(), "h")
 	os.Remove(p)
-	Run(st, root, pricing.Default(), "h")
+	Run(st, gemOnly(root), pricing.Default(), "h")
 	if recs, _ := st.Query(store.Filter{}); len(recs) != 1 {
 		t.Fatal("a deleted transcript must not delete its rows")
 	}
@@ -72,7 +78,7 @@ func TestRowsOutliveSourceFile(t *testing.T) {
 
 func TestReprice(t *testing.T) {
 	st, root, _ := setup(t)
-	Run(st, root, pricing.Table{}, "h") // nothing priced
+	Run(st, gemOnly(root), pricing.Table{}, "h") // nothing priced
 	recs, _ := st.Query(store.Filter{})
 	if recs[0].Cost.ListPriceUSD != 0 {
 		t.Fatal("setup")
@@ -97,7 +103,7 @@ func TestLegacyCountsSurface(t *testing.T) {
 	os.WriteFile(p, []byte(`{"ts":"2026-08-28T00:06:36+09:00","kind":"session","data":{"schema":2,"version":"v0.50.0","model":"gemini-3.7-flash","project":"/old"}}`+"\n"+
 		`{"ts":"2026-08-28T00:07:22+09:00","kind":"usage","data":{"cached":0,"output":19,"prompt":43518,"thoughts":61}}`+"\n"+
 		`{"ts":"2026-08-28T00:07:40+09:00","kind":"web_search","data":{"output":617,"prompt":47,"query":"q","sources":10}}`+"\n"), 0o600)
-	res, err := Run(st, root, pricing.Default(), "h")
+	res, err := Run(st, gemOnly(root), pricing.Default(), "h")
 	if err != nil || res.Legacy != 1 || res.Skipped != 1 || res.NewRecords != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -142,7 +148,7 @@ func TestRepriceAcrossAPriceChange(t *testing.T) {
 	// Ingested under the flat table, as every install does until the sync.
 	st, root, p := setup(t)
 	os.WriteFile(p, []byte(body), 0o600)
-	if _, err := Run(st, root, pricing.Default(), "h"); err != nil {
+	if _, err := Run(st, gemOnly(root), pricing.Default(), "h"); err != nil {
 		t.Fatal(err)
 	}
 	if got := costs(st); len(got) != 5 || got[0] != 0.75 || got[4] != 0.75 {
@@ -161,7 +167,7 @@ func TestRepriceAcrossAPriceChange(t *testing.T) {
 	// Ingested with the period already in place, reprice has nothing to change.
 	st2, root2, p2 := setup(t)
 	os.WriteFile(p2, []byte(body), 0o600)
-	if _, err := Run(st2, root2, changed, "h"); err != nil {
+	if _, err := Run(st2, gemOnly(root2), changed, "h"); err != nil {
 		t.Fatal(err)
 	}
 	if res, _ := Reprice(st2, changed, true); res.Changed != 0 {

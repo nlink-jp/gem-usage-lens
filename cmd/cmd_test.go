@@ -307,3 +307,20 @@ func TestPrintModelsShowsEveryPeriod(t *testing.T) {
 		t.Errorf("no star without a price change:\n%s", buf.String())
 	}
 }
+
+// ingest, watch, verify and doctor resolve roots through readRoots, which
+// refuses overlapping ones (ADR-0002 decision 1).
+func TestReadRootsRefusesOverlap(t *testing.T) {
+	dir := t.TempDir()
+	empty, same, nested := "", dir, dir+"/projects"
+	cf := &configFlags{path: &empty, sessionsRoot: &same, nagentSessionsRoot: &nested}
+	if _, err := cf.readRoots(&config.Config{}); err == nil {
+		t.Fatal("nested roots must be refused")
+	}
+	other := t.TempDir()
+	cf.nagentSessionsRoot = &other
+	roots, err := cf.readRoots(&config.Config{})
+	if err != nil || roots[0].Path != dir || roots[1].Path != other || roots[1].Origin != collect.OriginFlag {
+		t.Fatalf("%+v %v", roots, err)
+	}
+}

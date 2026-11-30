@@ -49,6 +49,13 @@ func Compute(u model.Usage, r pricing.Rates, source model.Source, location strin
 // is absent from the table costs 0 — which is what `unpriced` reporting
 // exists to catch.
 func ComputeRecord(rec model.UsageRecord, t pricing.Table) model.Cost {
+	// Only Vertex calls are priced (ADR-0002 decision 4): a call on another
+	// backend — a local OpenAI-compatible server above all — never reaches the
+	// rate lookup, whose publisher-prefix stripping could otherwise give a
+	// local "google/gemma-…" a Vertex price.
+	if !model.Priced(rec.BackendKind) {
+		return model.Cost{}
+	}
 	r, ok := t.Lookup(rec.Model, rec.Timestamp)
 	if !ok {
 		return model.Cost{}
