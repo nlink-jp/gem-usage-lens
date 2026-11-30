@@ -19,6 +19,7 @@ const (
 	SourceWebFetch      Source = "web_fetch"
 	SourceFileSearch    Source = "agentic_file_search"
 	SourceRiskbookLearn Source = "riskbook_learn" // gem-agent ADR-0066 (the /riskbook learn draft call)
+	SourceLibrarian     Source = "librarian"      // gem-agent ADR-0083 (the find_tools side call)
 )
 
 // Billable reports whether a model id can carry a cost — i.e. whether its
@@ -122,7 +123,18 @@ type UsageRecord struct {
 	Project   string // the header's project directory
 	Model     string // e.g. gemini-3.7-flash
 	Source    Source
-	Location  string // the header's Vertex location; "" = written before it was recorded
+	// Runtime is the root the record was read from (RuntimeGemAgent |
+	// RuntimeNagent); Backend and BackendKind are the profile the call ran on,
+	// as nagent records it — empty Backend for gem-agent, and BackendKind as
+	// ResolveKind decided it (ADR-0002 decisions 3 and 4).
+	Runtime     string
+	Backend     string
+	BackendKind string
+	// Location is the Vertex location the call billed in, as ResolveLocation
+	// decided it; "" is priced as global. LocationAssumed marks a Vertex call
+	// whose region the transcript did not say (ADR-0002 decision 6).
+	Location        string
+	LocationAssumed bool
 	// Partial marks a record recovered from a transcript written before
 	// gem-agent ADR-0057: its source and model were filled in from the header,
 	// and the file's risk / compaction spend was never written at all, so any
