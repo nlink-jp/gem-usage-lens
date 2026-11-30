@@ -434,7 +434,7 @@ func runReport(args []string) error {
 		if *asJSON {
 			return printJSON(s)
 		}
-		printSummary(os.Stdout, s)
+		printSummary(os.Stdout, s, scope)
 		return nil
 	}
 
@@ -474,13 +474,15 @@ func runReport(args []string) error {
 		return printJSON(rows)
 	}
 	printReport(os.Stdout, rows, false, scope != aggregate.ScopeVertex)
-	printExcluded(os.Stdout, aggregate.Excluded(excluded))
+	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope)
 	return nil
 }
 
 // printExcluded says, in one line, what the scope left out of a table
-// (ADR-0002 decision 5): nothing is dropped silently.
-func printExcluded(w io.Writer, ex map[string]aggregate.KindCount) {
+// (ADR-0002 decision 5): nothing is dropped silently. In the Vertex scope what
+// was left out is outside the Vertex cost; in another scope it may be the
+// Vertex calls themselves, so the line says only that the scope left it out.
+func printExcluded(w io.Writer, ex map[string]aggregate.KindCount, scope aggregate.Scope) {
 	if len(ex) == 0 {
 		return
 	}
@@ -493,7 +495,11 @@ func printExcluded(w io.Writer, ex map[string]aggregate.KindCount) {
 	for i, k := range kinds {
 		parts[i] = fmt.Sprintf("%s %d call(s), %d tokens", k, ex[k].Records, ex[k].Tokens)
 	}
-	fmt.Fprintf(w, "excluded: %s — not in the Vertex cost (see --backend-kind)\n", strings.Join(parts, "; "))
+	why := "not in the Vertex cost (see --backend-kind)"
+	if scope != aggregate.ScopeVertex {
+		why = "outside --backend-kind " + string(scope)
+	}
+	fmt.Fprintf(w, "excluded: %s — %s\n", strings.Join(parts, "; "), why)
 }
 
 // earliestTimestamp returns the oldest non-zero record timestamp (UTC), or
@@ -530,7 +536,7 @@ func applyFilters(recs []model.PricedRecord, mdl, project string) []model.Priced
 	return out
 }
 
-func printSummary(w io.Writer, s aggregate.Summary) {
+func printSummary(w io.Writer, s aggregate.Summary, scope aggregate.Scope) {
 	period := "(no dated records)"
 	if s.FirstDay != "" {
 		period = s.FirstDay + " → " + s.LastDay
@@ -555,7 +561,7 @@ func printSummary(w io.Writer, s aggregate.Summary) {
 	if s.LocationAssumedRecords > 0 {
 		fmt.Fprintf(w, "region:  %d Vertex call(s) priced as global — the transcript did not say their region\n", s.LocationAssumedRecords)
 	}
-	printExcluded(w, s.Excluded)
+	printExcluded(w, s.Excluded, scope)
 	fmt.Fprintln(w, "\n"+notionalNote)
 }
 
@@ -688,7 +694,11 @@ func printReport(w io.Writer, rows []aggregate.Row, withTimes, nonVertex bool) {
 	if nonVertex {
 		nv = fmt.Sprintf("%d\t", tnv)
 	}
-	fmt.Fprintf(tw, "TOTAL\t%s%d\t%s%d\t%d\t%d\t%d\t%d\t%d\t$%.4f\n", times, trec, nv, tprompt, tcached, tout, tthoughts, ttool, ttotal, tcost)
+	tcostText := fmt.Sprintf("$%.4f", tcost)
+	if trec > 0 && tnv == trec {
+		tcostText = "n/a" // nothing in the table has a Vertex cost (design §2.7)
+	}
+	fmt.Fprintf(tw, "TOTAL\t%s%d\t%s%d\t%d\t%d\t%d\t%d\t%d\t%s\n", times, trec, nv, tprompt, tcached, tout, tthoughts, ttool, ttotal, tcostText)
 	tw.Flush()
 	if tpartial > 0 {
 		fmt.Fprintf(w, "\n* %d record(s) come from pre-ADR-0057 transcripts (risk/compaction spend never recorded) — those buckets are a lower bound.\n", tpartial)
@@ -766,7 +776,7 @@ func runSessions(args []string) error {
 		return printJSON(rows)
 	}
 	printReport(os.Stdout, rows, true, scope != aggregate.ScopeVertex)
-	printExcluded(os.Stdout, aggregate.Excluded(excluded))
+	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope)
 	return nil
 }
 
@@ -932,7 +942,7 @@ func runVerify(args []string) error {
 			fileCount++
 			row := verifyRow{Session: collect.SessionID(path), Runtime: root.Name, Path: path}
 			if root.Skips(path) {
-				row.NotRead = "named like nagent's keys (" + collect.NagentKeyPrefix + "…): not read"
+				row.NotRead = "skipped: key prefix" // named like nagent's keys (design §2.2)
 				rows = append(rows, row)
 				continue
 			}

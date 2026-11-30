@@ -127,7 +127,19 @@ func TestEndToEndScopeAndExcluded(t *testing.T) {
 
 	// A table over local calls only shows the column and n/a for its cost.
 	out, err = capture(t, func() error { return runReport([]string{"--backend-kind", "openai", "--group-by", "backend"}) })
-	if err != nil || !strings.Contains(out, "NON-VERTEX") || !strings.Contains(out, "n/a") || !strings.Contains(out, "excluded: vertex 2 call(s)") {
+	if err != nil || !strings.Contains(out, "NON-VERTEX") || !strings.Contains(out, "excluded: vertex 2 call(s), 2000000 tokens — outside --backend-kind openai") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out, "not in the Vertex cost") {
+		t.Fatalf("calls left out of the openai scope are Vertex calls; the line must not say otherwise:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if (strings.HasPrefix(line, "local") || strings.HasPrefix(line, "TOTAL")) && !strings.HasSuffix(strings.TrimSpace(line), "n/a") {
+			t.Fatalf("a row and a TOTAL of local calls only have no Vertex cost: %q\n%s", line, out)
+		}
+	}
+	out, err = capture(t, func() error { return runReport([]string{"--group-by", "backend"}) })
+	if err != nil || !strings.Contains(out, "excluded: openai 1 call(s), 500 tokens — not in the Vertex cost") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if _, err := capture(t, func() error { return runReport([]string{"--backend-kind", "anthropic"}) }); err == nil {
