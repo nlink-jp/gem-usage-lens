@@ -221,25 +221,52 @@ func (c *Config) PricingTable(base pricing.Table) pricing.Table {
 }
 
 // FlattenedModels lists, sorted, the models whose price change over time the
-// config erases: an override key whose model has more than one period in base
-// and whose input or output price the config sets. The override is applied to
-// every period by design, so the dated change no longer shows in any cost —
-// `models` and `doctor` name these so the flattening is never silent. The key
-// is resolved as Lookup resolves it, so a snapshot alias
-// ("gemini-3.7-flash-001") that shadows a changing model is named too: such a
-// key is its own flat entry and does not follow the base model's periods.
+// config erases: an override key that is a model of base with more than one
+// period, and whose input or output price the config sets. The override is
+// applied to every period by design, so the dated change no longer shows in
+// any cost — `models` and `doctor` name these so the flattening is never
+// silent. A key that only resolves to such a model is ShadowingAliases' case.
 func (c *Config) FlattenedModels(base pricing.Table) []string {
 	if c == nil {
 		return nil
 	}
 	var out []string
 	for name, ov := range c.Pricing.Models {
-		ps, _ := base.Periods(name)
-		if len(ps) > 1 && (ov.InputPerMTok != nil || ov.OutputPerMTok != nil) {
+		if len(base[name]) > 1 && (ov.InputPerMTok != nil || ov.OutputPerMTok != nil) {
 			out = append(out, name)
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// Alias is an override key that is not a model of base but resolves to one.
+type Alias struct {
+	Key   string // the key as written in config ("gemini-4-argon-001", "google/gemini-4-argon")
+	Model string // the base model it resolves to ("gemini-4-argon")
+}
+
+// ShadowingAliases lists, sorted by key, the override keys that are a snapshot
+// alias or a publisher-qualified id of a base model with more than one period
+// — whatever fields they set (ADR-0001 Decision 5). Such a key is its own
+// single-period entry starting from the standard rates, so the calls recorded
+// under that id take only the prices it sets ($0 for the ones it does not) and
+// never follow the base model's price change. Known is true for them, so no
+// unpriced warning would say so: `models` and `doctor` name them instead.
+func (c *Config) ShadowingAliases(base pricing.Table) []Alias {
+	if c == nil {
+		return nil
+	}
+	var out []Alias
+	for name := range c.Pricing.Models {
+		if _, exact := base[name]; exact {
+			continue
+		}
+		if m, ok := base.Resolve(name); ok && len(base[m]) > 1 {
+			out = append(out, Alias{Key: name, Model: m})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 

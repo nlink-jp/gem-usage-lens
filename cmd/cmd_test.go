@@ -308,6 +308,22 @@ func TestPrintModelsShowsEveryPeriod(t *testing.T) {
 	}
 }
 
+// models names an alias key that shadows a built-in model whose price
+// changes, even when the key sets only a multiplier.
+func TestPrintModelsNamesShadowingAlias(t *testing.T) {
+	cfg := &config.Config{}
+	v := 1.2
+	cfg.Pricing.Models = map[string]config.RateOverride{"gemini-4-carbon-001": {NonGlobalMultiplier: &v}}
+	var buf bytes.Buffer
+	printModels(&buf, pricing.Default(), cfg, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+	if want := "Note: config key gemini-4-carbon-001 is its own entry"; !strings.Contains(buf.String(), want) {
+		t.Errorf("missing %q in:\n%s", want, buf.String())
+	}
+	if !strings.Contains(buf.String(), "key the override as gemini-4-carbon.") {
+		t.Errorf("the note must name the model to key the override as:\n%s", buf.String())
+	}
+}
+
 // ingest, watch, verify and doctor resolve roots through readRoots, which
 // refuses overlapping ones (ADR-0002 decision 1).
 func TestReadRootsRefusesOverlap(t *testing.T) {

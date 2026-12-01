@@ -169,6 +169,18 @@ func (t Table) Periods(model string) ([]Period, bool) {
 	return nil, false
 }
 
+// Resolve returns the table key a model id is priced under — the id itself,
+// or the base model a snapshot suffix or Google's publisher qualification
+// resolves to, as Periods resolves it.
+func (t Table) Resolve(model string) (string, bool) {
+	for _, c := range candidates(model) {
+		if ps, ok := t[c]; ok && len(ps) > 0 {
+			return c, true
+		}
+	}
+	return "", false
+}
+
 // Known reports whether a model is priced at all, at any date. Whether a
 // model is known never depends on time, so the unknown-model warnings and
 // the unpriced counts use this rather than Lookup.

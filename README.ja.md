@@ -203,9 +203,11 @@ output_per_mtok = 5.0
 フィールドは全日付に効くので、単価が時期で変わるモデルに `input_per_mtok` や
 `output_per_mtok` を書くと、その変化は消えます — `models` と `doctor` がそれを
 知らせます。キーはモデル自身の ID にしてください: `gemini-3.7-flash-001` のような
-スナップショット別名は別エントリになり、組み込みモデルではなく標準の倍率から始まり、
+スナップショット別名は別エントリになり、組み込みモデルではなく標準の倍率と $0 の単価から始まり、
 その単価変更にも追従しません — `google/gemini-4-argon` のような publisher 修飾の
-キーも同じです。上書きは修飾形が解決する先の `gemini-4-argon` をキーにしてください。全フィールドは [config.example.toml](config.example.toml) を参照。
+キーも同じです。上書きは修飾形が解決する先の `gemini-4-argon` をキーにしてください。
+解決先のモデルに単価変更がある場合、そのようなキーは書いたフィールドにかかわらず
+`models` と `doctor` が名指しします。全フィールドは [config.example.toml](config.example.toml) を参照。
 
 ## 設定
 

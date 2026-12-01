@@ -218,9 +218,11 @@ at every date, so setting `input_per_mtok` or `output_per_mtok` on a model
 whose price changes over time erases that change — `models` and `doctor` say
 so. A key must be the model's own id: a snapshot alias such as
 `gemini-3.7-flash-001` is a separate entry that starts from the standard
-modifiers, not from the built-in model, and does not follow its price changes —
-and so is a publisher-qualified key such as `google/gemini-4-argon`; key the
-override as `gemini-4-argon`, which the qualified id resolves to. See [config.example.toml](config.example.toml) for every field.
+modifiers and $0 prices, not from the built-in model, and does not follow its
+price changes — and so is a publisher-qualified key such as
+`google/gemini-4-argon`; key the override as `gemini-4-argon`, which the
+qualified id resolves to. `models` and `doctor` name such a key when the model
+it resolves to has a price change, whatever fields it sets. See [config.example.toml](config.example.toml) for every field.
 
 ## Configuration
 

@@ -144,7 +144,10 @@ input_per_mtok = 1.0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg2.FlattenedModels(base); len(got) != 1 || got[0] != "sched-001" {
+	if got := cfg2.FlattenedModels(base); len(got) != 0 {
+		t.Fatalf("an alias key is ShadowingAliases' case, not a flattened model: %v", got)
+	}
+	if got := cfg2.ShadowingAliases(base); len(got) != 1 || got[0] != (Alias{Key: "sched-001", Model: "sched"}) {
 		t.Fatalf("an alias key over a scheduled model must be named: %v", got)
 	}
 	ps = cfg.PricingTable(base)["sched"]
@@ -219,5 +222,59 @@ func TestNagentSessionsRoot(t *testing.T) {
 	}
 	if got := cfg.SessionsRoot("/gem-default"); got != "/gem-default" {
 		t.Fatalf("nagent_sessions_root must not move gem-agent's root: %q", got)
+	}
+}
+
+// An alias or publisher-qualified key over a model whose price changes is its
+// own $0-based entry whatever fields it sets, so it is named even when it sets
+// only a multiplier — the case that priced every call under that id at $0 with
+// no warning, once 4 Carbon and 4 Argon gained a second period (ADR-0001
+// Decision 5). An exact key, an alias of a flat model and an unknown model are
+// not named.
+func TestShadowingAliasesNamesAnyAliasOfAChangingModel(t *testing.T) {
+	p := write(t, `
+[pricing.models."gemini-4-carbon-001"]
+non_global_multiplier = 1.2
+
+[pricing.models."google/gemini-4-argon"]
+cache_read_multiplier = 0.05
+
+[pricing.models."gemini-4-argon"]
+non_global_multiplier = 1.2
+
+[pricing.models."gemini-4-neon-001"]
+non_global_multiplier = 1.2
+
+[pricing.models."gemini-9-new"]
+input_per_mtok = 1.0
+`)
+	cfg, _, _, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := pricing.Default()
+	want := []Alias{
+		{Key: "gemini-4-carbon-001", Model: "gemini-4-carbon"},
+		{Key: "google/gemini-4-argon", Model: "gemini-4-argon"},
+	}
+	got := cfg.ShadowingAliases(base)
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if f := cfg.FlattenedModels(base); len(f) != 0 {
+		t.Fatalf("multiplier-only overrides flatten nothing: %v", f)
+	}
+	// What the note is about: the alias entry has no price of its own.
+	if r, _ := cfg.PricingTable(base).Lookup("gemini-4-carbon-001", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)); r.InputPerMTok != 0 {
+		t.Fatalf("the alias entry starts from $0: %+v", r)
+	}
+	var nilCfg *Config
+	if nilCfg.ShadowingAliases(base) != nil {
+		t.Fatal("no config, no alias")
 	}
 }

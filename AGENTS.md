@@ -85,9 +85,9 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   `Rates`; the engine reads the record's model's values. `VerifiedOn` is the
   date the table was checked against the pricing page, and the table carries
   **no scheduled future prices** (the page lists 2027 prices for 3.8 / 3.7 /
-  3.6 Flash, and cache-write prices for
-  4 Hydrogen and 4 Neon from 2027-01-12 — re-check at the next sync, don't pre-write; the
-  cache-write charge also needs a token bucket gem-agent does not record).
+  3.6 Flash, and cache-write prices for 4 Hydrogen and 4 Neon from 2027-01-12
+  — re-check at the next sync, don't pre-write; the cache-write charge also
+  needs a token bucket gem-agent does not record).
   **A sync records what the page did not print** as well as what it did: when a
   row is missing (3 Flash Preview's Standard output row, 2026-11-13), say so in
   the `VerifiedOn` comment and the CHANGELOG rather than calling the table
@@ -105,8 +105,11 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   first period included. `TestDefaultTableHoldsNoScheduledPrice` pins
   "no period starts after VerifiedOn"; `Validate` pins the period invariants.
   "Is this model priced" is `Known` (no time); config overrides have no dates
-  and apply to every period (`FlattenedModels` names the ones that erase a
-  change). The GUI ingests with its **bundled** CLI, so a new period reaches its
+  and apply to every period (`FlattenedModels` names an exact key that erases
+  a change by setting input/output; `ShadowingAliases` names an alias or
+  publisher-qualified key over a changing model whatever it sets — such a key
+  is its own $0-based entry and `Known` is true for it, so nothing else would
+  say so). The GUI ingests with its **bundled** CLI, so a new period reaches its
   users only with a GUI release. Tiered models (3.1 Pro) are
   deliberately absent: a flat rate would under-count long prompts.
 - **Region**: header `location` other than `global` → ×1.1. An empty location

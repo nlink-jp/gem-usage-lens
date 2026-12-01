@@ -89,6 +89,9 @@ func TestDefaultTableAgainstPricingPage(t *testing.T) {
 // Pacific Time, which is 08:00 UTC and 17:00 in Japan: a call one second
 // earlier is still at the promotional price.
 func TestGemini4PromotionEndsAtPacificMidnight(t *testing.T) {
+	if m, ok := Default().Resolve("google/gemini-4-argon"); !ok || m != "gemini-4-argon" {
+		t.Fatalf("Resolve: %q %v", m, ok)
+	}
 	tbl := Default()
 	for _, m := range []string{"gemini-4-carbon", "gemini-4-argon", "google/gemini-4-argon"} {
 		before, _ := tbl.Lookup(m, instant(t, "2026-12-01T16:59:59+09:00"))

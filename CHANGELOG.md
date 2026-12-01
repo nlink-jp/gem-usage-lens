@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   no gem-agent or nagent setup here uses it, and it shows as unpriced if it
   ever appears rather than being priced silently.
 
+### Fixed
+
+- **`models` and `doctor` name a config key that is a snapshot alias or a
+  publisher-qualified id of a model whose price changes, whatever it sets**
+  (ADR-0001 Decision 5). Such a key (`gemini-4-carbon-001`,
+  `google/gemini-4-argon`) is its own entry starting from the standard
+  modifiers and $0 prices, so one that set only a multiplier priced every call
+  under that id at $0 and did not follow the 2026-12-01 change — and, being a
+  known id, drew no unpriced warning. Only a key that set input or output was
+  named before. The note names the model to key the override as.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

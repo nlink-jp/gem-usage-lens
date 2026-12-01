@@ -902,6 +902,9 @@ func printModels(w io.Writer, tbl pricing.Table, cfg *config.Config, now time.Ti
 	for _, m := range cfg.FlattenedModels(pricing.Default()) {
 		fmt.Fprintf(w, "Note: config sets %s's input/output price at every date, so its price change does not show in any cost.\n", m)
 	}
+	for _, a := range cfg.ShadowingAliases(pricing.Default()) {
+		fmt.Fprintf(w, "Note: config key %s is its own entry (a price it does not set is $0), so calls recorded under that id do not follow %s's price change; key the override as %s.\n", a.Key, a.Model, a.Model)
+	}
 	fmt.Fprintln(w, "Override via config.toml [pricing.models], then run `reprice` to apply to stored history.")
 }
 
@@ -1295,6 +1298,9 @@ func runDoctor(args []string) error {
 		}
 		for _, m := range cfg.FlattenedModels(pricing.Default()) {
 			fmt.Printf("  [note   ] %s: the override sets input/output at every date, so its price change does not show in any cost\n", m)
+		}
+		for _, a := range cfg.ShadowingAliases(pricing.Default()) {
+			fmt.Printf("  [note   ] %s: its own entry (a price it does not set is $0), so calls under that id do not follow %s's price change; key the override as %s\n", a.Key, a.Model, a.Model)
 		}
 	}
 
