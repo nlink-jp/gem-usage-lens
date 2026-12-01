@@ -9,50 +9,72 @@ import (
 
 func TestDefaultTableAgainstPricingPage(t *testing.T) {
 	// The Gemini 4 and Gemini 3 rows of the Vertex AI pricing page, global endpoint, as
-	// verified on VerifiedOn. If a sync changes one of these, change the
-	// expectation deliberately and bump VerifiedOn.
-	// input, output, cached input — each as the page prints it, per 1M tokens.
-	want := map[string][3]float64{
-		"gemini-4-neon":          {3.00, 15.00, 0.15},
-		"gemini-4-hydrogen":      {1.50, 7.50, 0.075},
-		"gemini-4-carbon":        {2.00, 10.00, 0.10},
-		"gemini-4-argon":         {2.00, 10.00, 0.10},
-		"gemini-3.8-flash":       {0.75, 3.75, 0.075},
-		"gemini-3.7-flash":       {0.75, 3.75, 0.075},
-		"gemini-3.6-flash":       {0.75, 3.75, 0.075},
-		"gemini-3.5-flash":       {1.50, 9.00, 0.15},
-		"gemini-3.5-flash-lite":  {0.30, 2.50, 0.03},
-		"gemini-3.1-flash-lite":  {0.25, 1.50, 0.025},
-		"gemini-3-flash-preview": {0.50, 3.00, 0.05},
+	// verified on VerifiedOn — every period of every model. If a sync changes one
+	// of these, change the expectation deliberately and bump VerifiedOn.
+	// from ("" = the open first period), then input, output, cached input — each
+	// as the page prints it, per 1M tokens.
+	type period struct {
+		from string
+		p    [3]float64
+	}
+	flat := func(in, out, cached float64) []period { return []period{{"", [3]float64{in, out, cached}}} }
+	// 4 Carbon and 4 Argon: the starred $2 / $10 row "through November 30,
+	// 2026", then the row "Starting December 1, 2026" — from midnight US Pacific.
+	promoThenList := []period{
+		{"", [3]float64{2.00, 10.00, 0.10}},
+		{"2026-12-01T00:00:00-08:00", [3]float64{4.00, 20.00, 0.20}},
+	}
+	want := map[string][]period{
+		"gemini-4-neon":          flat(3.00, 15.00, 0.15),
+		"gemini-4-hydrogen":      flat(1.50, 7.50, 0.075),
+		"gemini-4-carbon":        promoThenList,
+		"gemini-4-argon":         promoThenList,
+		"gemini-3.8-flash":       flat(0.75, 3.75, 0.075),
+		"gemini-3.7-flash":       flat(0.75, 3.75, 0.075),
+		"gemini-3.6-flash":       flat(0.75, 3.75, 0.075),
+		"gemini-3.5-flash":       flat(1.50, 9.00, 0.15),
+		"gemini-3.5-flash-lite":  flat(0.30, 2.50, 0.03),
+		"gemini-3.1-flash-lite":  flat(0.25, 1.50, 0.025),
+		"gemini-3-flash-preview": flat(0.50, 3.00, 0.05),
 	}
 	tbl := Default()
 	if len(tbl) != len(want) {
 		t.Fatalf("table has %d models, test knows %d — keep them in step", len(tbl), len(want))
 	}
-	for m, io := range want {
+	for m, wps := range want {
 		ps, ok := tbl[m]
 		if !ok {
 			t.Fatalf("%s missing", m)
 		}
-		if len(ps) != 1 {
-			t.Fatalf("%s: %d periods — a price change is appended only once it has happened, and this test must then pin every period", m, len(ps))
+		if len(ps) != len(wps) {
+			t.Fatalf("%s: %d periods, test knows %d — a price change is appended only once it has happened, and this test must then pin every period", m, len(ps), len(wps))
 		}
-		r := ps[0].Rates
-		if r.InputPerMTok != io[0] || r.OutputPerMTok != io[1] {
-			t.Fatalf("%s: %v/%v want %v/%v", m, r.InputPerMTok, r.OutputPerMTok, io[0], io[1])
-		}
-		// The cached-input column is pinned as a price, not as a ratio: the
-		// Gemini 3 rows are a tenth of input, the Gemini 4 rows a twentieth,
-		// and assuming one ratio for all is how Argon shipped at twice its
-		// cached price.
-		if got := r.InputPerMTok * r.CacheReadMultiplier; math.Abs(got-io[2]) > 1e-9 {
-			t.Fatalf("%s: cached input $%v per 1M, want $%v", m, got, io[2])
-		}
-		// Every Gemini 4 / Gemini 3 row on the page prices non-global at 1.1×;
-		// grounding is $14 per 1,000 Grounding Queries (the row shared by
-		// Gemini 3 and 4 — the $35 row on the page belongs to Gemini 2.x).
-		if r.NonGlobalMultiplier != 1.1 || r.GroundingPerReq != 0.014 {
-			t.Fatalf("%s modifiers: %+v", m, r)
+		for i, w := range wps {
+			p := ps[i]
+			if w.from == "" {
+				if !p.From.IsZero() {
+					t.Fatalf("%s period %d: starts at %s, want open", m, i+1, p.From.Format(time.RFC3339))
+				}
+			} else if want := instant(t, w.from); !p.From.Equal(want) {
+				t.Fatalf("%s period %d: starts at %s, want %s", m, i+1, p.From.Format(time.RFC3339), w.from)
+			}
+			r := p.Rates
+			if r.InputPerMTok != w.p[0] || r.OutputPerMTok != w.p[1] {
+				t.Fatalf("%s period %d: %v/%v want %v/%v", m, i+1, r.InputPerMTok, r.OutputPerMTok, w.p[0], w.p[1])
+			}
+			// The cached-input column is pinned as a price, not as a ratio: the
+			// Gemini 3 rows are a tenth of input, the Gemini 4 rows a twentieth,
+			// and assuming one ratio for all is how Argon shipped at twice its
+			// cached price.
+			if got := r.InputPerMTok * r.CacheReadMultiplier; math.Abs(got-w.p[2]) > 1e-9 {
+				t.Fatalf("%s period %d: cached input $%v per 1M, want $%v", m, i+1, got, w.p[2])
+			}
+			// Every Gemini 4 / Gemini 3 row on the page prices non-global at 1.1×;
+			// grounding is $14 per 1,000 Grounding Queries (the row shared by
+			// Gemini 3 and 4 — the $35 row on the page belongs to Gemini 2.x).
+			if r.NonGlobalMultiplier != 1.1 || r.GroundingPerReq != 0.014 {
+				t.Fatalf("%s period %d modifiers: %+v", m, i+1, r)
+			}
 		}
 	}
 	if VerifiedOn == "" {
@@ -60,6 +82,23 @@ func TestDefaultTableAgainstPricingPage(t *testing.T) {
 	}
 	if err := tbl.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The 2026-12-01 change of 4 Carbon and 4 Argon takes effect at midnight US
+// Pacific Time, which is 08:00 UTC and 17:00 in Japan: a call one second
+// earlier is still at the promotional price.
+func TestGemini4PromotionEndsAtPacificMidnight(t *testing.T) {
+	tbl := Default()
+	for _, m := range []string{"gemini-4-carbon", "gemini-4-argon", "google/gemini-4-argon"} {
+		before, _ := tbl.Lookup(m, instant(t, "2026-12-01T16:59:59+09:00"))
+		at, _ := tbl.Lookup(m, instant(t, "2026-12-01T08:00:00Z"))
+		if before.InputPerMTok != 2.00 || before.OutputPerMTok != 10.00 {
+			t.Errorf("%s one second before: %v/%v, want 2/10", m, before.InputPerMTok, before.OutputPerMTok)
+		}
+		if at.InputPerMTok != 4.00 || at.OutputPerMTok != 20.00 {
+			t.Errorf("%s at the boundary: %v/%v, want 4/20", m, at.InputPerMTok, at.OutputPerMTok)
+		}
 	}
 }
 

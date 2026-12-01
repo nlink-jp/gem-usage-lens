@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Gemini 4 Carbon and Gemini 4 Argon are priced at $4.00 input / $20.00
+  output per 1M tokens from 2026-12-01** (cached input $0.20, 0.05× input;
+  non-global 1.1×). The promotional $2 / $10 (credits back on net spend) ran
+  through 2026-11-30; the pricing page lists the new rows "Starting December 1,
+  2026" with no extension. The new price is appended as a period from midnight
+  US Pacific Time (`2026-12-01T00:00:00-08:00`, 17:00 in Japan) and calls
+  before it keep the promotional price (ADR-0001). Calls made after the
+  boundary but ingested by an earlier version were stored at the old price;
+  run `gem-usage-lens reprice` once to correct them.
+- The built-in table is re-verified on 2026-12-01 against the Gemini 4 and
+  Gemini 3 sections and the grounding table: every other row is unchanged.
+  The Standard table still prints no output row for Gemini 3 Flash Preview;
+  its $3.00 is carried forward as on 2026-11-19. Gemini 4 Neon stays at its
+  list price ($3 / $15) — it never had a promotional price. The page now also
+  lists a Gemini 4 Neon Cyber row (same prices as Neon), which is not added —
+  no gem-agent or nagent setup here uses it, and it shows as unpriced if it
+  ever appears rather than being priced silently.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

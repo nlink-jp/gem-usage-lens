@@ -64,26 +64,28 @@ const (
 // prints it so a reader can judge how stale the table may be.
 //
 // The table states only prices in force on VerifiedOn. The page also lists
-// prices scheduled for a later date (4 Carbon and 4 Argon from 2026-12-01;
-// 3.8 / 3.7 / 3.6 Flash from 2027-01-01; cache-write prices for 4 Hydrogen and
-// 4 Neon, $1.875 and $3.75 per 1M tokens, "effective January 12, 2027" — a
-// charge the engine has no dimension for yet); those are not written ahead of time, because a
-// scheduled change can be cancelled. Once a sync confirms it happened, it is
-// APPENDED as a period starting at midnight US Pacific Time on its date —
-// written as a literal RFC 3339 instant — never written over the old price, so
-// `reprice` corrects records made after the change and leaves earlier ones
-// alone (ADR-0001).
+// prices scheduled for a later date (3.8 / 3.7 / 3.6 Flash from 2027-01-01;
+// cache-write prices for 4 Hydrogen and 4 Neon, $1.875 and $3.75 per 1M
+// tokens, "effective January 12, 2027" — a charge the engine has no dimension
+// for yet); those are not written ahead of time, because a scheduled change
+// can be cancelled. Once a sync confirms it happened, it is APPENDED as a
+// period starting at midnight US Pacific Time on its date — written as a
+// literal RFC 3339 instant — never written over the old price, so `reprice`
+// corrects records made after the change and leaves earlier ones alone
+// (ADR-0001). 4 Carbon and 4 Argon went from the promotional $2 / $10 to
+// $4 / $20 on 2026-12-01 that way.
 //
-// The promotional prices in force (4 Carbon, 4 Argon, 3.8 / 3.7 / 3.6 Flash) are the
-// page's starred rows, "provided through 50% credits back on net spend": the
-// table states the net price, as the page's own rows do. Cloud Billing shows
-// the full charge with the credit as a separate line.
+// The promotional prices in force (3.8 / 3.7 / 3.6 Flash) and the ones that
+// ended (4 Carbon and 4 Argon, through 2026-11-30) are the page's starred
+// rows, "provided through 50% credits back on net spend": the table states
+// the net price, as the page's own rows do. Cloud Billing shows the full
+// charge with the credit as a separate line.
 //
 // Read on VerifiedOn but not printed by the page: the Standard table had no
 // output row for Gemini 3 Flash Preview. Its $3.00 is carried forward; the
-// same day's Priority ($5.40, 1.8×) and Batch ($1.50, 0.5×) rows both still
-// derive from it.
-const VerifiedOn = "2026-11-19"
+// Priority ($5.40, 1.8×) and Batch ($1.50, 0.5×) rows read on 2026-11-19 both
+// derived from it.
+const VerifiedOn = "2026-12-01"
 
 // StandardRates returns a Rates for the given base prices with the standard
 // modifiers. It is the starting point for a model defined purely in the
@@ -107,6 +109,16 @@ func gemini4Rates(input, output float64) Rates {
 	return r
 }
 
+// start parses a period start written as a literal RFC 3339 instant. The
+// strings are constants in Default, so a typo panics on the first test run.
+func start(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(fmt.Sprintf("pricing: bad period start %q: %v", s, err))
+	}
+	return t
+}
+
 // Default returns the built-in rate table: USD per 1M tokens on the global
 // endpoint, verified on VerifiedOn. Override or extend via config.toml
 // [pricing.models]. Unknown models are absent by design → zero cost, and
@@ -121,10 +133,16 @@ func gemini4Rates(input, output float64) Rates {
 // them flat would silently under-count long prompts.
 func Default() Table {
 	return Table{
-		"gemini-4-neon":          Flat(gemini4Rates(3.00, 15.00)),
-		"gemini-4-hydrogen":      Flat(gemini4Rates(1.50, 7.50)),
-		"gemini-4-carbon":        Flat(gemini4Rates(2.00, 10.00)),
-		"gemini-4-argon":         Flat(gemini4Rates(2.00, 10.00)),
+		"gemini-4-neon":     Flat(gemini4Rates(3.00, 15.00)),
+		"gemini-4-hydrogen": Flat(gemini4Rates(1.50, 7.50)),
+		"gemini-4-carbon": {
+			{Rates: gemini4Rates(2.00, 10.00)}, // promotional, through 2026-11-30
+			{From: start("2026-12-01T00:00:00-08:00"), Rates: gemini4Rates(4.00, 20.00)},
+		},
+		"gemini-4-argon": {
+			{Rates: gemini4Rates(2.00, 10.00)}, // promotional, through 2026-11-30
+			{From: start("2026-12-01T00:00:00-08:00"), Rates: gemini4Rates(4.00, 20.00)},
+		},
 		"gemini-3.8-flash":       Flat(rates(0.75, 3.75)),
 		"gemini-3.7-flash":       Flat(rates(0.75, 3.75)),
 		"gemini-3.6-flash":       Flat(rates(0.75, 3.75)),
