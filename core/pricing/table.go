@@ -124,10 +124,9 @@ func start(s string) time.Time {
 // [pricing.models]. Unknown models are absent by design → zero cost, and
 // ingest / report surface them as unpriced.
 //
-// Flash-class models, 4 Neon, 4 Hydrogen, 4 Carbon and 4 Argon have no long-context premium
+// Flash-class models and the Gemini 4 models have no long-context premium
 // (Flash's ≤200k and >200k columns carry the same price; the Gemini 4 rows have
-// no tier), so one
-// flat rate per model is exact.
+// no tier), so one rate per period, whatever the prompt length, is exact.
 // Tiered models (3.1 Pro preview: a higher rate above 200k prompt tokens) are
 // not in the table — the cost engine has no prompt-length tier, so pricing
 // them flat would silently under-count long prompts.

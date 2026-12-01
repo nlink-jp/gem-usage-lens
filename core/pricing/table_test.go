@@ -263,7 +263,8 @@ func TestLookupStripsGooglePublisher(t *testing.T) {
 		"xpublishers/google/models/gemini-4-argon",
 		"google/",
 		"google/gemini-3.1-pro-preview",    // deliberately absent stays absent
-		"gemini-4-carbon-cyber-permissive", // priced without the promotion: not Carbon's rate
+		"gemini-4-carbon-cyber-permissive", // a separate model id, not added: not Carbon's row by name
+		"gemini-4-neon-cyber",              // the page's own row, same prices as Neon, not added (CHANGELOG 2026-12-01)
 		"gemini-4-hydrogen-lite",           // a different model, should one appear, is not Hydrogen's price
 		"meta/gemini-4-hydrogen",
 	} {

@@ -134,3 +134,23 @@ func TestComputeRecordUsesTheRecordsTime(t *testing.T) {
 		}
 	}
 }
+
+// The real table, end to end: an Argon call one second before midnight US
+// Pacific on 2026-12-01 is priced at the promotional $2 per 1M input tokens,
+// one at that instant at $4 — through ComputeRecord, as ingest prices it.
+func TestComputeRecordAcrossTheGemini4PromotionEnd(t *testing.T) {
+	boundary := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC) // 2026-12-01T00:00-08:00
+	u := model.Usage{Prompt: 1_000_000, Total: 1_000_000}
+	for _, c := range []struct {
+		at   time.Time
+		want float64
+	}{
+		{boundary.Add(-time.Second), 2.00},
+		{boundary, 4.00},
+	} {
+		rec := model.UsageRecord{Model: "gemini-4-argon", Source: model.SourceMain, Location: "global", Timestamp: c.at, Usage: u}
+		if got := ComputeRecord(rec, pricing.Default()).ListPriceUSD; !near(got, c.want) {
+			t.Errorf("at %s: %v, want %v", c.at.Format(time.RFC3339), got, c.want)
+		}
+	}
+}

@@ -17,7 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   US Pacific Time (`2026-12-01T00:00:00-08:00`, 17:00 in Japan) and calls
   before it keep the promotional price (ADR-0001). Calls made after the
   boundary but ingested by an earlier version were stored at the old price;
-  run `gem-usage-lens reprice` once to correct them.
+  run `gem-usage-lens reprice` once to correct them — with this version: the
+  GUI ingests with the CLI it bundles, and a `daemon` job runs the binary it
+  was installed from, so until both are updated they keep storing new Carbon
+  and Argon calls at $2 / $10 (and an older binary's reprice would undo the
+  correction).
 - The built-in table is re-verified on 2026-12-01 against the Gemini 4 and
   Gemini 3 sections and the grounding table: every other row is unchanged.
   The Standard table still prints no output row for Gemini 3 Flash Preview;
