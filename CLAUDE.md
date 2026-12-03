@@ -64,6 +64,9 @@ make vet        # host + GOOS=windows + GOOS=linux
   — detailed design and development plan:
   [`docs/en/nagent-support-design.md`](docs/en/nagent-support-design.md) /
   [`docs/ja/nagent-support-design.ja.md`](docs/ja/nagent-support-design.ja.md)
+- nagent's evaluator at intake (source `intake`, header-less transcripts):
+  [`docs/en/intake-usage-design.md`](docs/en/intake-usage-design.md) /
+  [`docs/ja/intake-usage-design.ja.md`](docs/ja/intake-usage-design.ja.md)
 
 The RFPs are a dated record (2026-09-02). Their price figures — including
 "Vertex grounding is $35 per 1,000" — are superseded; `core/pricing/table.go`
