@@ -495,3 +495,55 @@ func TestOpenTakesThePathLiterally(t *testing.T) {
 		t.Fatalf("the read-only path takes the path literally too: %v", err)
 	}
 }
+
+func TestFillProjectNamesOnlyOneFilesRowsWithoutAProject(t *testing.T) {
+	st, _ := openTemp(t)
+	ts := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	rec := func(key, project string) model.PricedRecord {
+		r := priced(key, ts, model.SourceIntake, model.Usage{Prompt: 10, Output: 1, Total: 11}, 0.01, false)
+		r.Project = project
+		return r
+	}
+	base := "nagent:projects/-w-m/worker/c1.jsonl"
+	if _, err := st.Upsert([]model.PricedRecord{
+		rec(base+"@0", ""),
+		rec(base+"@120", ""),
+		rec(base+"@300", "/already/named"),
+		rec("nagent:projects/-w-m/worker/c2.jsonl@0", ""),  // another file
+		rec(base+"@x.jsonl@0", ""),                         // a name that starts with base@
+		rec("nagent:projects/-w-m/worker/c1.jsonl2@0", ""), // a name that starts with base
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := st.FillProject(base, "/work/m")
+	if err != nil || n != 2 {
+		t.Fatalf("FillProject = %d, %v; want the two empty rows of c1", n, err)
+	}
+	got, err := st.Query(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		base + "@0":                              "/work/m",
+		base + "@120":                            "/work/m",
+		base + "@300":                            "/already/named",
+		"nagent:projects/-w-m/worker/c2.jsonl@0": "",
+		base + "@x.jsonl@0":                      "",
+		"nagent:projects/-w-m/worker/c1.jsonl2@0": "",
+	}
+	for _, r := range got {
+		if r.Project != want[r.Key] {
+			t.Errorf("%s: project %q, want %q", r.Key, r.Project, want[r.Key])
+		}
+	}
+	if n, err := st.FillProject(base, "/other"); err != nil || n != 0 {
+		t.Fatalf("a second fill changes nothing: %d %v", n, err)
+	}
+	if n, err := st.FillProject("", "/work/m"); err != nil || n != 0 {
+		t.Fatalf("no key base: %d %v", n, err)
+	}
+	if n, err := st.FillProject("nagent:projects/-w-m/worker/c2.jsonl", ""); err != nil || n != 0 {
+		t.Fatalf("no project: %d %v", n, err)
+	}
+}

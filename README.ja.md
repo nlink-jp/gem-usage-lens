@@ -86,6 +86,11 @@ web_search            5        257       0         2968    1947      5172      $
 - **TOTAL** は prompt + output + thoughts + tool prompt = 課金対象トークン数。
 - `*` は gem-agent ADR-0057（2026-08-30）以前の transcript 由来のレコードを含む行。
   当時のファイルは risk / compaction の消費を記録していないので、その合計は下限値です。
+- `intake` は nagent の取り込み時の評価です。worker の子が、発見したタスクを取り込む前に
+  観点ごとに評価する呼び出しです（nagent 設計 §15.7）。ほかの呼び出しと同じく値段を付け、
+  予算に入ります。この評価器を測る nagent の測定の道具も同じ出どころで記録し、
+  プロジェクトは `…/intakemeasure` になるので、`--group-by project --source intake` で
+  測定と実際の使用を分けて見られます。
 
 `--summary` は稼働日数・日平均・ピーク日・30 日換算に加え、**`unpriced_records`**
 （取り込み時に単価表に無かったモデルの $0 行数）を出します。[単価](#単価) を参照。
@@ -251,6 +256,13 @@ transcript を二重に取り込まず `usage.db` を削除してください。
 セッション ID で見つけます。store は読み取り専用で読みます（読めないときはそう表示
 します）。nagent のものとして数え直すには、`usage.db` を削除して取り込み直して
 ください。
+
+nagent の transcript には見出しの無いものがあります。取り込み時の評価（プロジェクトの
+`worker/` の下）と測定の道具は、使用の行だけを書きます。そのプロジェクトは、transcript と
+同じディレクトリの `.project`、`worker/` の下ならその上のディレクトリの `.project` から
+取ります。前の版がこうしたファイルからプロジェクト無しで保存した行は、次の `ingest` が
+名前を付けます（件数を表示します）。プロジェクトのある行は変えません。元の transcript が
+消えた行はそのままです。
 
 gem-agent v0.55（ADR-0057、2026-08-30）以前の transcript は main ループ分しか無く `source` /
 `model` も無いので、ヘッダから補い `partial` として印を付けます。`verify` が一覧します。

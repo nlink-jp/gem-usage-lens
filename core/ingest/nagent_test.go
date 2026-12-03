@@ -218,3 +218,71 @@ func TestRepriceAppliesAStoredNonGlobalRegion(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// An evaluator-at-intake transcript (nagent design §15.7): no header, so its
+// project comes from the `.project` marker of the project directory above
+// worker/. Synthetic values.
+const intakeChild = `{"ts":"2026-12-02T17:03:40+09:00","kind":"intake","data":{"entry_id":"e1","run_id":"r1","perspective":"provenance"}}` + "\n" +
+	`{"ts":"2026-12-02T17:03:47+09:00","kind":"usage","data":{"source":"intake","purpose":"risk","backend":"gemini","backend_kind":"vertex","model":"gemini-3.7-flash","prompt":1000000,"output":0,"thoughts":0,"cached":0,"tool_prompt":0,"total":1000000}}` + "\n"
+
+func TestRunNamesTheProjectOfHeaderlessRowsStoredWithout(t *testing.T) {
+	st, roots, _, _ := twoRoots(t)
+	nag := roots[1].Path
+	proj := filepath.Join(nag, "projects", "-work-m")
+	cp := filepath.Join(proj, "worker", "c1.jsonl")
+	writeFile(t, cp, intakeChild)
+	// A marker that disagrees with the headed file's header: the header wins.
+	writeFile(t, filepath.Join(nag, "projects", "-work-n", collect.MarkerFile), "/not/the/header\n")
+
+	// What an earlier build stored: no marker was read, so no project.
+	if _, err := Run(st, roots, gemmaTable(), "h"); err != nil {
+		t.Fatal(err)
+	}
+	projectOf := func() map[string]string {
+		recs, err := st.Query(store.Filter{Source: "intake"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, r := range recs {
+			m[r.Key] = r.Project
+		}
+		return m
+	}
+	for k, p := range projectOf() {
+		if p != "" {
+			t.Fatalf("%s: project %q before the marker exists", k, p)
+		}
+	}
+
+	// The marker appears; the file is unchanged, yet its rows are named.
+	writeFile(t, filepath.Join(proj, collect.MarkerFile), "/work/m\n")
+	res, err := Run(st, roots, gemmaTable(), "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ProjectsFilled != 1 || res.NewRecords != 0 {
+		t.Fatalf("filled %d, new %d; want 1 and 0", res.ProjectsFilled, res.NewRecords)
+	}
+	got := projectOf()
+	if len(got) != 1 {
+		t.Fatalf("intake rows: %v", got)
+	}
+	for k, p := range got {
+		if p != "/work/m" {
+			t.Fatalf("%s: project %q", k, p)
+		}
+	}
+
+	// Nothing left to name; the headed file keeps its header's project.
+	res, err = Run(st, roots, gemmaTable(), "h")
+	if err != nil || res.ProjectsFilled != 0 {
+		t.Fatalf("a third run names nothing: %d %v", res.ProjectsFilled, err)
+	}
+	all, _ := st.Query(store.Filter{})
+	for _, r := range all {
+		if r.Source != "intake" && r.Runtime == "nagent" && r.Project != "/work/n" {
+			t.Fatalf("headed nagent row changed: %+v", r)
+		}
+	}
+}

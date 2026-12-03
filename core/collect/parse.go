@@ -48,6 +48,12 @@ type FileStats struct {
 	// the transcript did not say (priced as global). ADR-0002 decisions 4, 6.
 	KindUnknown     int
 	LocationAssumed int
+
+	// ProjectFromMarker is the project taken from the `.project` marker
+	// because the header did not name one (MarkerProject), "" otherwise. It
+	// is set on every pass, records or not, so ingest can name the project of
+	// rows an earlier build stored without one.
+	ProjectFromMarker string
 }
 
 // ParseState is what an incremental parse must remember about a file between
@@ -186,6 +192,8 @@ func ParseFile(path string, ref FileRef, host string) ([]model.UsageRecord, File
 // ref names the runtime and the key base (see model.UsageRecord.Key); host
 // stamps provenance. The header is re-read on every pass because a legacy
 // record takes its model from it, and an incremental pass never sees line one.
+// A file whose header names no project — or that has no header — takes it from
+// the `.project` marker (MarkerProject).
 //
 // ps is the state stored for the file. Reading from 0 — a new file, or one
 // that shrank — discards it and starts with no resume. Reading from further in
@@ -196,6 +204,11 @@ func ParseFrom(path string, ref FileRef, offset int64, ps ParseState, host strin
 	hdr, err := ReadHeader(path)
 	if err != nil {
 		return nil, st, 0, ps, err
+	}
+	var fromMarker string
+	if hdr.Project == "" {
+		fromMarker = MarkerProject(path)
+		hdr.Project = fromMarker
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -228,6 +241,7 @@ func ParseFrom(path string, ref FileRef, offset int64, ps ParseState, host strin
 	}
 	sess := model.SessionFacts{Runtime: ref.Runtime, Location: hdr.Location, Uses: hdr.Uses, FirstResumed: ps.FirstResumed}
 	recs, st, consumed, err := parseReader(f, hdr, &sess, ref, SessionID(path), host, offset)
+	st.ProjectFromMarker = fromMarker
 	return recs, st, offset + consumed, ParseState{FirstResumed: sess.FirstResumed, Known: true}, err
 }
 

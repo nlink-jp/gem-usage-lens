@@ -248,6 +248,9 @@ func runIngest(args []string) error {
 	fmt.Println(")")
 	fmt.Printf("  files changed: %d\n", res.FilesChanged)
 	fmt.Printf("  new records:   %d\n", res.NewRecords)
+	if res.ProjectsFilled > 0 {
+		fmt.Printf("  project named: %d stored record(s) whose transcript names no project in a header, from its .project marker\n", res.ProjectsFilled)
+	}
 	if res.Legacy > 0 {
 		fmt.Printf("  legacy:        %d record(s) from pre-ADR-0057 transcripts (their files under-count; see `verify`)\n", res.Legacy)
 	}

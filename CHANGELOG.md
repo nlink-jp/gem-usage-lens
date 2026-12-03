@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `intake` — nagent's evaluator at intake (nagent design §15.7) — is a known
+  call source. Its calls were already read, priced and shown under
+  `--group-by source`; the README now says what they are.
+
+### Fixed
+
+- **A transcript whose header names no project — or that has no header —
+  takes its project from the `.project` marker.** nagent's evaluator at intake (under the project's
+  `worker/`) and its measuring tool write only usage records, so their rows
+  were stored with no project and could not be told apart by `--group-by
+  project` or chosen with `--project`. The marker in the transcript's directory
+  is read — or, under `worker/`, the one in the directory above — as untrusted
+  data: a regular file (not followed through a symlink, opened without
+  blocking), at most 4 KiB, its first line, UTF-8 with no control or formatting
+  characters (bidi overrides, zero-width characters, a BOM). A header's project
+  still wins; the same rule applies to gem-agent, whose headers always name one. Rows an earlier version stored without a
+  project are named by the next `ingest`, which prints how many (`project
+  named:`); a row with a project is never changed, and a row whose transcript
+  is gone keeps an empty project. Totals, sources, the budget and the JSON keys
+  are unchanged; `--group-by project` moves those rows from the empty key to
+  their project (docs/en/intake-usage-design.md).
+
 ## [0.3.1] - 2026-12-01
 
 ### Changed

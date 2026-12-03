@@ -38,6 +38,9 @@ type Result struct {
 	// ToolPromptDerived counts records whose tool-use prompt tokens were
 	// filled from the checksum remainder (gem-agent does not write the bucket).
 	ToolPromptDerived int
+	// ProjectsFilled counts stored rows that had no project and were given
+	// the one their transcript's `.project` marker names.
+	ProjectsFilled int64
 
 	// UnknownModels counts the records just ingested whose model is absent
 	// from the rate table, keyed by model id. Such records are stored at $0,
@@ -117,10 +120,21 @@ func ingestFile(st store.Store, root collect.Root, path string, tbl pricing.Tabl
 	if err != nil {
 		return err
 	}
-	recs, stats, newOffset, newState, err := collect.ParseFrom(path, root.Ref(path), offset, ps, host)
+	ref := root.Ref(path)
+	recs, stats, newOffset, newState, err := collect.ParseFrom(path, ref, offset, ps, host)
 	if err != nil {
 		res.FileErrors++
 		return nil
+	}
+	if stats.ProjectFromMarker != "" {
+		// Rows an earlier build stored from this header-less file have no
+		// project; name them, whether or not anything was appended
+		// (docs/en/intake-usage-design.md §3.2).
+		n, err := st.FillProject(ref.KeyBase, stats.ProjectFromMarker)
+		if err != nil {
+			return err
+		}
+		res.ProjectsFilled += n
 	}
 	var mtime int64
 	if fi, err := os.Stat(path); err == nil {

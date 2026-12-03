@@ -92,6 +92,12 @@ web_search            5        257       0         2968    1947      5172      $
 - A `*` marks buckets containing records from transcripts written before
   gem-agent ADR-0057 (2026-08-30). Those files never recorded risk and
   compaction spend, so their totals are a lower bound.
+- `intake` is nagent's evaluator at intake: the calls a worker's child makes to
+  judge a discovered task, per perspective, before it is taken (nagent design
+  §15.7). It is priced and budgeted like any other call. nagent's measuring
+  tool for those evaluators records the same source under the project
+  `…/intakemeasure`, so `--group-by project --source intake` tells measuring
+  from use.
 
 `--summary` prints active days, daily average, peak day, a 30-day projection,
 and — importantly — `unpriced_records`: calls stored at $0 because their model
@@ -265,6 +271,14 @@ A build before this version read one root at a time; pointed at nagent's root,
 it stored nagent's calls as gem-agent's. `doctor` finds such rows by session ID,
 reading the store read-only (it says so when it cannot read it); delete
 `usage.db` and ingest again to count them as nagent's.
+
+Some nagent transcripts have no header — its evaluator at intake (under the
+project's `worker/`) and its measuring tool write only usage records. Their
+project is taken from the `.project` marker in the transcript's directory, or,
+under `worker/`, in the directory above. Rows a previous build stored from such
+a file without a project are named by the next `ingest` (it prints how many);
+a row that has a project is never changed, and a row whose transcript is gone
+stays as it is.
 
 Transcripts from gem-agent before v0.55 (ADR-0057, 2026-08-30) carry only main-loop rounds
 without `source` / `model`; those are filled from the header and flagged

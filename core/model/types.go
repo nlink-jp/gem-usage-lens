@@ -20,6 +20,11 @@ const (
 	SourceFileSearch    Source = "agentic_file_search"
 	SourceRiskbookLearn Source = "riskbook_learn" // gem-agent ADR-0066 (the /riskbook learn draft call)
 	SourceLibrarian     Source = "librarian"      // gem-agent ADR-0083 (the find_tools side call)
+	// SourceIntake is nagent's evaluator at intake: a worker's child judging a
+	// discovered task per perspective before it is taken (nagent design §15.7),
+	// and the measuring tool that calls the same evaluators. Priced like any
+	// other call.
+	SourceIntake Source = "intake"
 )
 
 // Billable reports whether a model id can carry a cost — i.e. whether its

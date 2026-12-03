@@ -370,3 +370,40 @@ func scoped(key, runtime, backend, kind string, tokens int64, cost float64) mode
 		Cost:        model.Cost{ListPriceUSD: cost},
 	}
 }
+
+// nagent's evaluator at intake writes no header (nagent design §15.7): the
+// project comes from the `.project` marker above worker/, and rows a build
+// stored before the marker was read are named by the next ingest.
+func TestIntakeRowsTakeTheMarkerProject(t *testing.T) {
+	e := newEnv(t)
+	at := time.Now().Truncate(time.Second)
+	proj := filepath.Join(e.nagentRoot, "projects", "-w-m")
+	put(t, filepath.Join(proj, "worker", "7a7a7a7a-1111-4222-8333-444455556666.jsonl"),
+		`{"ts":"`+ts(at)+`","kind":"intake","data":{"entry_id":"e1","run_id":"r1","perspective":"provenance"}}`+"\n"+
+			`{"ts":"`+ts(at)+`","kind":"usage","data":{"source":"intake","purpose":"risk","backend":"gemini","backend_kind":"vertex","model":"gemini-3.7-flash","prompt":1000000,"output":0,"thoughts":0,"cached":0,"tool_prompt":0,"total":1000000}}`+"\n")
+	if out, err := capture(t, func() error { return runIngest(nil) }); err != nil || strings.Contains(out, "project named") {
+		t.Fatalf("ingest without a marker: %v\n%s", err, out)
+	}
+
+	put(t, filepath.Join(proj, ".project"), "/w/m\n")
+	out, err := capture(t, func() error { return runIngest(nil) })
+	if err != nil || !strings.Contains(out, "project named: 1 ") {
+		t.Fatalf("ingest with the marker: %v\n%s", err, out)
+	}
+	out, err = capture(t, func() error {
+		return runReport([]string{"--group-by", "project", "--source", "intake", "--json"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []aggregate.Row
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(rows) != 1 || rows[0].Key != "/w/m" || rows[0].Records != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if out, err := capture(t, func() error { return runIngest(nil) }); err != nil || strings.Contains(out, "project named") {
+		t.Fatalf("a third ingest names nothing: %v\n%s", err, out)
+	}
+}

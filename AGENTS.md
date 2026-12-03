@@ -37,12 +37,12 @@ main.go                 thin entry → cmd.Execute
 cmd/                    stdlib-flag dispatch (cmd.go), commands.go, budget.go [tested]
 core/
   model/                UsageRecord{Key, Source, Runtime, Backend, BackendKind, Location, LocationAssumed, Partial, Usage}; ResolveKind / ResolveLocation / Priced [tested]
-  collect/              Root{Name, Path, KeyPrefix, Origin} + CheckOverlap; Discover, ReadHeader, ParseFrom (offset continuation, ParseState, legacy fill-in) [tested]
+  collect/              Root{Name, Path, KeyPrefix, Origin} + CheckOverlap; Discover, ReadHeader, ParseFrom (offset continuation, ParseState, legacy fill-in), MarkerProject [tested]
   pricing/              Rates + dated Periods + Default() + VerifiedOn + Lookup(model, at) / Known [tested]
   cost/                 pure cost engine [tested]
   aggregate/            Scope + Partition / group-by / dense / sort / Summary(+unpriced, partial, excluded, location_assumed) [tested]
   budget/               MonthWindow / Consume / Project / Build (pure) [tested]
-  store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state (+first_resumed) [tested]
+  store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state (+first_resumed), FillProject [tested]
   ingest/               collect → price → store [tested]
   config/               strict TOML: [sources] [pricing.models] [budget] [tested]
   platform/             DefaultRoots (gem-agent, nagent), config search paths, data dir, launchd [tested]
@@ -185,6 +185,21 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   two session rows. `Row.FirstRecord` / `LastRecord` carry the bounds;
   `sessions` sorts by `time` by default and prints STARTED / LAST. `report`
   keeps `key` order (its time buckets sort by key already).
+- **A header-less transcript takes its project from `.project`.** nagent's
+  evaluator at intake (source `intake`, under `projects/<p>/worker/`) and its
+  measuring tool (project `…/intakemeasure`) write no `session` record, only
+  `usage` (the evaluator also writes `intake` records naming entry and
+  perspective, which are not usage and are skipped). `collect.MarkerProject`
+  reads the marker beside the file, then — under `worker/` — the one above,
+  as untrusted data (regular file via `Lstat`, opened `O_NONBLOCK` so a FIFO
+  swapped in cannot hang ingest, then `SameFile`; ≤ 4 KiB; first line; UTF-8;
+  no Cc / Cf / Zl / Zp character — `unsafeRune`). Any header that names no
+  project takes the marker, gem-agent's too. `FileStats.ProjectFromMarker` is set on every
+  pass, appended bytes or not, and ingest calls `store.FillProject`, which
+  names that file's rows stored with `project = ''` (key range
+  `[base@, baseA)` plus a digits-only GLOB) and writes only when one exists.
+  Design: [docs/en/intake-usage-design.md](docs/en/intake-usage-design.md).
+  `verify` still lists such files as `HEADER MISSING` — a listing, not a failure.
 - **One record is one model call, except `agentic_file_search`**, which
   gem-agent logs as a single summed record for its child rounds: cost is
   linear so the money is right, but `records` under-counts calls there.
@@ -225,4 +240,7 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   — detailed design and development plan:
   [en](docs/en/nagent-support-design.md) /
   [ja](docs/ja/nagent-support-design.ja.md)
+- nagent's evaluator at intake (source `intake`, header-less transcripts):
+  [en](docs/en/intake-usage-design.md) /
+  [ja](docs/ja/intake-usage-design.ja.md)
 - gem-agent ADR-0057 (accounting records) and ADR-0022 (`GEMAGENT_STATE_DIR`)

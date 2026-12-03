@@ -47,6 +47,13 @@ type Store interface {
 	IngestState(path string) (offset int64, ok bool, ps collect.ParseState, err error)
 	SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error
 
+	// FillProject names the project of the rows from one transcript — the
+	// keys keyBase@<offset> — that were stored without one, and returns how
+	// many it named. A row that has a project is never changed. It writes only
+	// when there is a row to name, so calling it on every pass is cheap
+	// (docs/en/intake-usage-design.md §3.2).
+	FillProject(keyBase, project string) (int64, error)
+
 	Close() error
 }
 
@@ -462,6 +469,34 @@ func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps 
 		path, size, mtime, offset, time.Now().Unix(), first,
 	)
 	return err
+}
+
+// fillProjectWhere selects one transcript's rows without a project. Keys are
+// keyBase + "@" + decimal offset, so the range [keyBase@, keyBase A) holds them
+// ('A' follows '@') and uses the primary key; the GLOB keeps out another file
+// whose name merely starts with keyBase@.
+const fillProjectWhere = ` WHERE record_key >= ?1 AND record_key < ?2
+ AND substr(record_key, length(?1) + 1) <> ''
+ AND substr(record_key, length(?1) + 1) NOT GLOB '*[^0-9]*'
+ AND (project IS NULL OR project = '')`
+
+func (s *sqliteStore) FillProject(keyBase, project string) (int64, error) {
+	if keyBase == "" || project == "" {
+		return 0, nil
+	}
+	lo, hi := keyBase+"@", keyBase+"A"
+	var any int
+	if err := s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM usage_records"+fillProjectWhere+")", lo, hi).Scan(&any); err != nil {
+		return 0, err
+	}
+	if any == 0 {
+		return 0, nil
+	}
+	res, err := s.db.Exec("UPDATE usage_records SET project = ?3"+fillProjectWhere, lo, hi, project)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // CountGemAgentRowsBySessionReadOnly counts the rows stored as gem-agent's
