@@ -47,6 +47,11 @@ type Store interface {
 	IngestState(path string) (offset int64, ok bool, ps collect.ParseState, err error)
 	SetIngestState(path string, size, mtime, offset int64, ps collect.ParseState) error
 
+	// RecordIngestRun notes that an ingest of every root finished now, having
+	// skipped fileErrors unreadable files. It is written even when nothing was
+	// new: that is what tells "nothing was used" from "nothing was ingested".
+	RecordIngestRun(fileErrors int) error
+
 	// FillProject names the project of the rows from one transcript — the
 	// keys keyBase@<offset> — that were stored without one, and returns how
 	// many it named. A row that has a project is never changed. It writes only
@@ -103,6 +108,13 @@ CREATE TABLE IF NOT EXISTS ingest_state (
   mtime       INTEGER,
   last_offset INTEGER,
   updated_at  INTEGER
+);
+
+-- One row: the last ingest that read every root and finished.
+CREATE TABLE IF NOT EXISTS ingest_runs (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  finished_at INTEGER NOT NULL,
+  file_errors INTEGER NOT NULL
 );
 `
 
@@ -199,7 +211,15 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
-func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+// queryer is the read side a *sql.DB and a *sql.Tx share.
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// tableColumns returns the column names of a table, none when it does not
+// exist. table is one of this package's own names, never input.
+func tableColumns(db queryer, table string) (map[string]bool, error) {
 	rows, err := db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
 		return nil, err
@@ -304,6 +324,10 @@ const querySelect = `SELECT record_key, ts, host, session_id, project, model, so
  FROM usage_records WHERE 1=1`
 
 func (s *sqliteStore) Query(f Filter) ([]model.PricedRecord, error) {
+	return queryRecords(s.db, f)
+}
+
+func queryRecords(db queryer, f Filter) ([]model.PricedRecord, error) {
 	q := querySelect
 	var args []any
 	if f.Since > 0 {
@@ -320,7 +344,7 @@ func (s *sqliteStore) Query(f Filter) ([]model.PricedRecord, error) {
 	}
 	q += " ORDER BY ts, record_key"
 
-	rows, err := s.db.Query(q, args...)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +495,16 @@ func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps 
 	return err
 }
 
+func (s *sqliteStore) RecordIngestRun(fileErrors int) error {
+	_, err := s.db.Exec(
+		`INSERT INTO ingest_runs (id, finished_at, file_errors) VALUES (1,?,?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   finished_at=excluded.finished_at, file_errors=excluded.file_errors`,
+		time.Now().Unix(), fileErrors,
+	)
+	return err
+}
+
 // fillProjectWhere selects one transcript's rows without a project. Keys are
 // keyBase + "@" + decimal offset, so the range [keyBase@, keyBase A) holds them
 // ('A' follows '@') and uses the primary key; the GLOB keeps out another file
@@ -511,10 +545,11 @@ func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) 
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	if _, err := os.Stat(path); err != nil {
+	st, err := stateOf(path)
+	if err != nil {
 		return 0, err
 	}
-	db, err := sql.Open("sqlite", readOnlyURI(path))
+	db, err := sql.Open("sqlite", readOnlyURI(path, st.wal))
 	if err != nil {
 		return 0, err
 	}
@@ -554,15 +589,14 @@ func slashedURI(slashed string) string {
 // connection to a WAL database still creates the -shm and -wal files when they
 // are absent, so with no -wal — no writer, nothing uncheckpointed to miss —
 // the file is opened immutable, which needs neither. With a -wal present the
-// sidecars already exist and mode=ro creates nothing new.
-func readOnlyURI(path string) string {
-	q := "mode=ro"
-	if _, err := os.Stat(path + "-wal"); err != nil {
-		q += "&immutable=1"
+// sidecars already exist and mode=ro creates nothing new. immutable takes no
+// lock either, which is why View looks again afterwards.
+func readOnlyURI(path string, wal bool) string {
+	u := fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)"
+	if !wal {
+		u += "&immutable=1"
 	}
-	u, _ := url.Parse(fileURI(path))
-	u.RawQuery = q
-	return u.String()
+	return u
 }
 
 // sessionChunk keeps an IN list under SQLite's limit on bound variables.

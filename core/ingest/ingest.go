@@ -86,7 +86,8 @@ var discover = collect.Discover
 // Run brings the store up to date from every root. host stamps provenance on
 // every record. Incremental: only appended bytes are read; upserts are
 // idempotent; a file error skips that file and continues, and a root whose
-// listing fails is recorded in RootErrors while the others are ingested.
+// listing fails is recorded in RootErrors while the others are ingested. A run
+// that read every root is recorded in the store, also when nothing was new.
 func Run(st store.Store, roots []collect.Root, tbl pricing.Table, host string) (Result, error) {
 	res := Result{ScannedByRoot: map[string]int{}}
 	for _, root := range roots {
@@ -110,7 +111,10 @@ func Run(st store.Store, roots []collect.Root, tbl pricing.Table, host string) (
 			}
 		}
 	}
-	return res, nil
+	if len(res.RootErrors) > 0 {
+		return res, nil // the stored data is not known to be current
+	}
+	return res, st.RecordIngestRun(res.FileErrors)
 }
 
 // ingestFile reads one file's appended bytes into the store. Its error is a
