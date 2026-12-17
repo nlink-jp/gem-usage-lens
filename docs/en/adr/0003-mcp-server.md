@@ -55,8 +55,13 @@ The server opens the store read-only and touches no transcript. Ingesting,
 
 - Without a store it creates none and answers `no_data`.
 - It opens as `readOnlyURI` does: with a `-wal` beside the store `mode=ro`, without
-  one `mode=ro&immutable=1`. No file appears beside the store, and it works in a
+  one `mode=ro&immutable=1`. The latter makes no file beside the store and works in a
   sandbox that forbids writing.
+- Where there is a `-wal` without a `-shm` (a copied pair, say), SQLite makes the
+  `-shm`. The store itself does not change.
+- A store that is a symlink is first resolved to the file it leads to. SQLite keeps
+  the `-wal` beside that file; looking beside the link would miss the latest
+  records, not yet in the store.
 - After reading with `immutable`, it looks at the store's size, its modification
   time and the `-wal` again. If they changed, it drops the result and reads
   again; after three times it answers `store_unreadable`. So an ingest by the GUI
@@ -93,6 +98,11 @@ alone does not decide, because a GUI that bundles an older CLI may be the one th
 ingests, and that does not update `ingest_runs`. There, `note` appears after a
 while without new usage. A store without the table is not `store_outdated`; the
 other two times answer.
+
+A run that read only a part stores new records too. The other two times would then
+advance, and what could not be read would look current. So such a run writes to
+`ingest_runs` when it ended and what `last_ingest_at` was before it began, and the
+times it left do not count.
 
 ### 4. Four tools
 
@@ -191,7 +201,7 @@ What moves to `core/query` has known defects. Each is fixed in its own commit:
    success → an error. Without this a run would be recorded as complete. An
    unreadable part below the root is skipped as before.
 
-Five more of the same kind turned up during the implementation and were fixed too:
+Seven more of the same kind turned up during the implementation and were fixed too:
 
 4. A source that is itself a symlink was not entered and gave zero records → it is
    entered.
@@ -202,15 +212,20 @@ Five more of the same kind turned up during the implementation and were fixed to
    the form only.
 7. A `config.toml` in a place this process may not look at was taken for absent →
    an error. `get_budget` would otherwise overlook a budget without a word.
-8. A date, or the start of a month, whose midnight daylight saving skips (Chile and
+8. At a pace far from the month's budget, the time of exhaustion overflowed: none on
+   arm64, a time in the past on amd64 → it is compared with the month's end in
+   seconds.
+9. A date, or the start of a month, whose midnight daylight saving skips (Chile and
    others) was read as 23:00 of the day before → it begins at its first instant, the
    clock change (`core/calendar`).
+10. Opening the store while another process read it did not wait and could fail with
+   `database is locked` → the waiting time is set first.
 
 ## Where the information goes
 
 The server does not communicate. But an answer passes through the agent to the
 provider of the model it runs on, and holds **project paths and session ids** — of projects that ran
-on local models alone, too.
+on local models alone, too, and, when asked by backend, the names the user gave them.
 Prompts and conversations are not in the store and so never in an answer. The
 README says so, and the user chooses whether to register the server.
 

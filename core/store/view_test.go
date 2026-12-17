@@ -258,3 +258,90 @@ func TestFreshness(t *testing.T) {
 		t.Errorf("without the table: %+v", f)
 	}
 }
+
+// SQLite keeps the -wal beside the file a link leads to, not beside the link.
+func TestView_ThroughASymlinkSeesTheWAL(t *testing.T) {
+	path, link := filepath.Join(t.TempDir(), "usage.db"), filepath.Join(t.TempDir(), "link.db")
+	addRecords(t, path, rec("a", 100))
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip("no symlinks here")
+	}
+	w, err := Open(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.Upsert([]model.PricedRecord{rec("b", 200)}); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := View(context.Background(), link, countIn(&n)); err != nil || n != 2 {
+		t.Fatalf("read %d records, %v; want 2, the last still in the -wal", n, err)
+	}
+}
+
+// What a run that did not read everything stored is no sign of being current;
+// a later trace is, whoever left it.
+func TestFreshness_AfterAPartialIngest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	partial := func() {
+		t.Helper()
+		st, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		before, err := st.Freshness()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Upsert([]model.PricedRecord{rec(fmt.Sprint(time.Now().UnixNano()), 100)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RecordPartialIngest(before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	partial()
+	if f := freshnessOf(t, path); !f.LastIngest.IsZero() || f.NewestRecord.IsZero() {
+		t.Errorf("the first run was partial: %+v, want no known ingest", f)
+	}
+	execRaw(t, path, "UPDATE ingest_runs SET finished_at = 8000, file_errors = 3")
+	partial()
+	if f := freshnessOf(t, path); f.LastIngest.Unix() != 8000 || f.FileErrors != 3 {
+		t.Errorf("partial after a complete run: %+v, want what the complete one left", f)
+	}
+	// An older build, which records no runs, ingested at 9000, before the next
+	// partial run: that run must not lose it.
+	execRaw(t, path, "UPDATE ingest_runs SET partial_at = 8500", "UPDATE usage_records SET ingested_at = 9000")
+	partial()
+	if f := freshnessOf(t, path); f.LastIngest.Unix() != 9000 || f.FileErrors != 0 {
+		t.Errorf("partial after an older build's run: %+v, want 9000", f)
+	}
+}
+
+// A reader that holds a lock while the store is opened is waited for.
+func TestOpen_WaitsForALock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	addRecords(t, path, rec("a", 100)) // closed: no -wal, so opening has to switch the mode
+	execRaw(t, path, "PRAGMA journal_mode=DELETE")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM usage_records").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { _ = tx.Rollback() })
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("opened while a reader held the lock: %v", err)
+	}
+	st.Close()
+}

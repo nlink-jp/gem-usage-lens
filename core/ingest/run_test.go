@@ -67,6 +67,9 @@ func TestRunRecordsTheRunsThatReadEveryRoot(t *testing.T) {
 	old := age(t, path)
 	file := filepath.Join(t.TempDir(), "a-file")
 	writeFile(t, file, "x")
+	// There is something new to store as well: it must not make the store look
+	// current.
+	appendNew(t, roots[0])
 	broken := []collect.Root{roots[0], collect.NagentRoot(file, collect.OriginFlag)}
 	if res := run(broken); len(res.RootErrors) != 1 {
 		t.Fatalf("the broken root should be reported: %+v", res)
@@ -82,4 +85,10 @@ func TestRunRecordsTheRunsThatReadEveryRoot(t *testing.T) {
 	if f := lastIngest(t, path); f.LastIngest.Unix() <= old {
 		t.Error("a complete run that found nothing new was not recorded")
 	}
+}
+
+// appendNew adds a transcript with one call under root.
+func appendNew(t *testing.T, root collect.Root) {
+	t.Helper()
+	writeFile(t, filepath.Join(root.Path, "projects", "-work-proj", "g2.jsonl"), header+round)
 }

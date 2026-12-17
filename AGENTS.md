@@ -169,7 +169,8 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - **`ingest_runs` is written only by a run without `RootErrors`.** Anything else
   would claim the store is current when it is not. Freshness takes the newest of
   it, the offsets and the rows, because a GUI may bundle an older CLI that does
-  not write it.
+  not write it. A run that read only a part calls `RecordPartialIngest`, so that
+  the rows it stored do not count as a sign of being current.
 - **Only `model.Priced(kind)` decides pricing.** Vertex, `unknown` and `""`
   (pre-ADR-0002 rows) are priced, warned about and in the default scope;
   everything else (`openai`, local LLMs) is stored at $0, never "unpriced",

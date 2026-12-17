@@ -165,6 +165,9 @@ func runIngest(args []string) error {
 
 	res, err := ingest.Run(st, roots, pricingTable(cfg), host)
 	if err != nil {
+		// What was stored before the failure is not read again, so this is the
+		// only run that can say its models have no price.
+		printUnknownModels(os.Stderr, res.UnknownModels)
 		return err
 	}
 	fmt.Printf("ingest complete → %s\n", dbPath)

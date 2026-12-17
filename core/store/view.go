@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/nlink-jp/gem-usage-lens/core/model"
@@ -31,7 +33,8 @@ type Freshness struct {
 	// LastIngest is the last moment the store shows an ingest at work: a
 	// finished run, a file read to a new offset, or a record stored. Runs of a
 	// build without ingest_runs leave only the latter two, and only when there
-	// was something new. Zero when there is no trace at all.
+	// was something new. What a run that did not read every root left does not
+	// count. Zero when there is no trace at all.
 	LastIngest time.Time
 	// FileErrors is how many files that run skipped because they could not be
 	// read; 0 when the last ingest left no count.
@@ -52,12 +55,18 @@ var requiredColumns = map[string][]string{
 // viewAttempts bounds the rereads of a store that changes under View.
 const viewAttempts = 3
 
-// View calls fn with the store at path, opened to read and nothing else: no
-// file is created or changed, and the store may lie where this process cannot
-// write. fn sees one moment of the store. It may be called again when the store
+// View calls fn with the store at path, opened to read and nothing else: the
+// store is not changed, and it may lie where this process cannot write. fn sees one moment of the store. It may be called again when the store
 // changed while it was read without a lock; what an earlier call produced must
 // then be dropped.
 func View(ctx context.Context, path string, fn func(Reader) error) error {
+	path, err := followLink(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w at %s", ErrNoStore, path)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnreadable, err)
+	}
 	var last error
 	for range viewAttempts {
 		before, err := stateOf(path)
@@ -83,6 +92,20 @@ func View(ctx context.Context, path string, fn func(Reader) error) error {
 		return fmt.Errorf("%w: it kept changing while it was read (%v)", ErrUnreadable, last)
 	}
 	return fmt.Errorf("%w: it kept changing while it was read", ErrUnreadable)
+}
+
+// followLink returns the file path leads to. SQLite keeps the -wal beside that
+// file, so looking beside a link would miss it, and the latest records with it.
+// On Windows SQLite takes the link's own name.
+func followLink(path string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return path, nil
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path, err
+	}
+	return real, nil
 }
 
 // fileState is what tells two moments of a store file apart.
@@ -165,11 +188,14 @@ func queryFreshness(q queryer) (Freshness, error) {
 		return f, err
 	}
 	if len(cols) > 0 {
-		var at int64
+		var at, partial int64
 		var fileErrors int
-		err := q.QueryRow("SELECT finished_at, file_errors FROM ingest_runs WHERE id = 1").Scan(&at, &fileErrors)
+		err := q.QueryRow("SELECT finished_at, file_errors, partial_at FROM ingest_runs WHERE id = 1").Scan(&at, &fileErrors, &partial)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return f, err
+		}
+		if last <= partial {
+			last = 0 // left by a run that did not read every root; at holds what was known before it
 		}
 		// A later trace belongs to another run, whose skipped files are unknown.
 		if err == nil && at >= last {

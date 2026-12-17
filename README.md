@@ -186,7 +186,8 @@ Or in a client's configuration — a desktop app may not search your shell's
   from `[budget]` in `config.toml`, or from an amount you tell the agent.
 - **Where the answers go.** An answer reaches the provider of the model your
   agent runs on. Answers hold **project paths and session ids**, with token
-  counts and times — of calls to a local model too, when asked for. Prompts and
+  counts and times — of calls to a local model too, when asked for, with the
+  backend names you chose. Prompts and
   replies are not in the store, so they cannot be in an answer. Nothing changes
   unless you register the server.
 

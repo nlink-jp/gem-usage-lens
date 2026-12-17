@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the previous day or left out the last hour of their own, and `--dense` began a
   day early or lost its last day. The budget month was off
   likewise when its 1st was such a date. A date now begins at the clock change.
+- Opening the store while another process read it did not wait for the lock, and
+  `ingest` could fail with `database is locked`. It now waits up to 5 seconds.
+- `report --dense --group-by day` never ended over a date the time zone left out
+  (Samoa, 30 December 2011).
+- `budget` far from its limit could give an `exhaustion_at` centuries in the past
+  on amd64 (Linux, Windows). It is now `null`, as on arm64.
 - `--dense` by the hour could lose the last hour where the clocks change by half
   an hour (Lord Howe Island).
 - `--since=-5d` was read as five days in the future, so `report` printed an

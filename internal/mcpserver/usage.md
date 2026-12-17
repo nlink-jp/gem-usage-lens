@@ -34,6 +34,7 @@ cost is too low.
 Answers carry `data`:
 
 - `last_ingest_at` — the last time the store shows an ingest at work, or `null`.
+  An ingest that could not read everything does not count.
 - `newest_record_at` — the newest usage record, or `null`.
 - `note` — there only when recent usage **may** be missing: the last ingest is
   over 30 minutes old or unknown, or it skipped files. Pass it on to the user.
@@ -44,6 +45,7 @@ This server cannot ingest. The user starts gem-usage-lens-gui, runs
 ## Tools
 
 Unknown arguments and values outside a listed set are refused, not ignored.
+An empty string counts as an argument left out.
 Times are RFC 3339 with an offset.
 
 ### `get_usage`

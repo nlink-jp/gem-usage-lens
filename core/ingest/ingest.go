@@ -3,6 +3,7 @@
 package ingest
 
 import (
+	"errors"
 	"os"
 
 	"github.com/nlink-jp/gem-usage-lens/core/collect"
@@ -89,6 +90,18 @@ var discover = collect.Discover
 // listing fails is recorded in RootErrors while the others are ingested. A run
 // that read every root is recorded in the store, also when nothing was new.
 func Run(st store.Store, roots []collect.Root, tbl pricing.Table, host string) (Result, error) {
+	before, err := st.Freshness()
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := runRoots(st, roots, tbl, host)
+	if err == nil && len(res.RootErrors) == 0 {
+		return res, st.RecordIngestRun(res.FileErrors)
+	}
+	return res, errors.Join(err, st.RecordPartialIngest(before))
+}
+
+func runRoots(st store.Store, roots []collect.Root, tbl pricing.Table, host string) (Result, error) {
 	res := Result{ScannedByRoot: map[string]int{}}
 	for _, root := range roots {
 		files, err := discover(root.Path)
@@ -111,10 +124,7 @@ func Run(st store.Store, roots []collect.Root, tbl pricing.Table, host string) (
 			}
 		}
 	}
-	if len(res.RootErrors) > 0 {
-		return res, nil // the stored data is not known to be current
-	}
-	return res, st.RecordIngestRun(res.FileErrors)
+	return res, nil
 }
 
 // ingestFile reads one file's appended bytes into the store. Its error is a
