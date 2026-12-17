@@ -43,6 +43,15 @@ func TestParseUntil_TodayIncludesToday(t *testing.T) {
 	}
 }
 
+// And "month" as an end is this month, to its last second.
+func TestParseUntil_MonthIncludesTheMonth(t *testing.T) {
+	now := time.Date(2026, 12, 15, 20, 30, 0, 0, time.UTC)
+	got, err := parseUntil("month", time.UTC, now)
+	if want := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC).Unix(); err != nil || got != want {
+		t.Errorf("until month = %d, %v; want %d", got, err, want)
+	}
+}
+
 // The query includes both ends, so the two periods of --compare must not share
 // the boundary second, and must be equally long.
 func TestCompare_PeriodsDoNotShareTheBoundary(t *testing.T) {

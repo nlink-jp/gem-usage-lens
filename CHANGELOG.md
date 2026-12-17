@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   empty result and exited 0. A negative relative range, or one over a century,
   is now an error.
 - `--until today` stopped at today's midnight and left today out. It now runs to
-  the end of today, as a date written out does.
+  the end of today, as a date written out does, and `--until month` to the end
+  of this month.
 - `report --compare` counted the records of the boundary second in both
   periods. The previous period now ends one second before the current one
   begins, and is exactly as long.

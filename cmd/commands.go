@@ -203,15 +203,17 @@ func parseSince(s string, loc *time.Location, now time.Time) (int64, error) {
 	}
 }
 
-// parseUntil is like parseSince but a bare date is treated inclusively (end
-// of day) in loc; a datetime is exact.
+// parseUntil is like parseSince but for the end of a range: a bare date,
+// "today" and "month" run to their last second in loc; a datetime is exact.
 func parseUntil(s string, loc *time.Location, now time.Time) (int64, error) {
-	if strings.TrimSpace(s) == "today" {
-		s = now.In(loc).Format("2006-01-02")
-	}
 	s = strings.TrimSpace(s)
-	if s == "" {
+	switch n := now.In(loc); s {
+	case "":
 		return 0, nil
+	case "today":
+		s = n.Format("2006-01-02")
+	case "month":
+		return time.Date(n.Year(), n.Month()+1, 1, 0, 0, 0, 0, loc).Add(-time.Second).Unix(), nil
 	}
 	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
 		return t.AddDate(0, 0, 1).Add(-time.Second).Unix(), nil
