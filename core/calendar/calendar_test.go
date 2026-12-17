@@ -29,3 +29,24 @@ func TestDayStart(t *testing.T) {
 		}
 	}
 }
+
+// Past changes of the zones' own making: a date that never was, and a midnight
+// that came twice.
+func TestDayStart_OddDates(t *testing.T) {
+	apia, err := time.LoadLocation("Pacific/Apia")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	d31 := DayStart(2011, 12, 31, apia)
+	if got := DayStart(2011, 12, 30, apia); !got.Equal(d31) || got.Format("2006-01-02") != "2011-12-31" {
+		t.Errorf("the date left out begins %s, want where the 31st does, %s", got, d31)
+	}
+	amman, err := time.LoadLocation("Asia/Amman") // 2021-10-29 01:00 became 00:00
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	got := DayStart(2021, 10, 29, amman)
+	if got.Hour() != 0 || got.Add(-time.Second).Day() != 28 {
+		t.Errorf("a midnight that came twice: %s, and before it %s", got, got.Add(-time.Second))
+	}
+}

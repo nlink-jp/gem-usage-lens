@@ -266,3 +266,23 @@ func TestDenseTimeRows_WithoutAMidnight(t *testing.T) {
 		t.Errorf("hours = %+v", rows)
 	}
 }
+
+// A date the zone left out does not stop the series.
+func TestDenseTimeRows_PastADateThatNeverWas(t *testing.T) {
+	loc, err := time.LoadLocation("Pacific/Apia") // no 2011-12-30
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	done := make(chan []Row, 1)
+	go func() {
+		done <- DenseTimeRows(nil, ByDay, time.Date(2011, 12, 28, 12, 0, 0, 0, loc), time.Date(2012, 1, 2, 12, 0, 0, 0, loc), loc)
+	}()
+	select {
+	case rows := <-done:
+		if len(rows) != 5 || rows[1].Key != "2011-12-29" || rows[2].Key != "2011-12-31" {
+			t.Errorf("rows = %+v", rows)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("DenseTimeRows did not return")
+	}
+}
