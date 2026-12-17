@@ -49,6 +49,8 @@ make vet        # host + GOOS=windows + GOOS=linux
 - `core/pricing` + `core/cost` — rate table + pure cost engine
 - `core/aggregate` — group-by / summary · `core/budget` — month window / forecast
 - `core/store` — SQLite · `core/ingest` — orchestration
+- `core/query` — ranges, filters, comparison, budget (CLI + MCP)
+- `internal/mcpserver` — the read-only MCP tools (ADR-0003)
 - `core/config` — strict TOML · `core/platform` — paths / launchd
 
 ## Design references
@@ -64,6 +66,9 @@ make vet        # host + GOOS=windows + GOOS=linux
   — detailed design and development plan:
   [`docs/en/nagent-support-design.md`](docs/en/nagent-support-design.md) /
   [`docs/ja/nagent-support-design.ja.md`](docs/ja/nagent-support-design.ja.md)
+- ADR-0003 MCP server:
+  [`docs/en/adr/0003-mcp-server.md`](docs/en/adr/0003-mcp-server.md) /
+  [`docs/ja/adr/0003-mcp-server.ja.md`](docs/ja/adr/0003-mcp-server.ja.md)
 - nagent's evaluator at intake (source `intake`, header-less transcripts):
   [`docs/en/intake-usage-design.md`](docs/en/intake-usage-design.md) /
   [`docs/ja/intake-usage-design.ja.md`](docs/ja/intake-usage-design.ja.md)

@@ -60,10 +60,12 @@ gem-usage-lens budget --limit-usd 100
 | `verify` | 2 つの場所の全 transcript の会計チェックサム（`prompt + output + thoughts + tool prompt == total`）を検査し、gem-agent ADR-0057 以前のファイルと、リージョンを仮定した nagent の呼び出しを列挙。読んだ transcript が 1 件も無いときだけ失敗（読み飛ばしたファイルは一覧に出すが数えない）。 |
 | `doctor` | 2 つの sessions root（それぞれどこから決まったか）・config パス（無ければ探索した全パス）・store パスを表示。 |
 | `watch` | ポーリングで継続取り込みし、コスト差分をライブ表示（`--interval 5s`、`--backend-kind`）。 |
+| `mcp` | 蓄積した使用量をエージェントに読ませる。読み取り専用の MCP サーバー（stdio）。[MCP サーバー](#mcp-サーバー)を参照。 |
 | `daemon` | `ingest` を定期実行する launchd ジョブの `install` / `uninstall` / `status`（macOS）。再ビルドされる開発ビルドではなく、インストール済みバイナリ（Homebrew / PATH）から登録してください。 |
 
 `--since` は日付（`2026-09-01`）、日時（`2026-09-01T09:00`）、RFC 3339、相対
-（`7d`）、`today`、`month`（当月 1 日）を受け付けます。日・月の境界は `--tz`
+（`7d`）、`today`、`month`（当月 1 日）を受け付けます。`--until` も同じ書き方
+で、その時点を含みます（日付だけ・`today`・`month` なら、その終わりまで）。日・月の境界は `--tz`
 （既定 local）に従います。
 
 ### report
@@ -139,6 +141,45 @@ tokens:  6.2M used (no limit set — pass --limit-usd/--limit-tokens or set [bud
 両基準を表示します。ペース行は経過割合から線形に外挿し、月の先頭 5% では
 1 セッションで外挿しないよう「too early」と述べます。上限は config の `[budget]`
 が既定、フラグが上書きです。
+
+### MCP サーバー
+
+`gem-usage-lens mcp` で、蓄積した使用量をエージェントが stdio 経由で読めます
+（[ADR-0003](docs/ja/adr/0003-mcp-server.ja.md)）:
+
+```bash
+claude mcp add gem-usage-lens -- gem-usage-lens mcp
+```
+
+クライアントの設定ファイルに書く場合は次のとおりです。デスクトップアプリはシェルの
+`PATH` を見ないことがあるので、フルパス（`which gem-usage-lens`）で書きます:
+
+```json
+{
+  "mcpServers": {
+    "gem-usage-lens": { "command": "/opt/homebrew/bin/gem-usage-lens", "args": ["mcp"] }
+  }
+}
+```
+
+| ツール | 答えるもの |
+|------|---------|
+| `get_summary` | 期間の合計（既定は今日）。直前の同じ長さの期間も並べられる |
+| `get_report` | 時 / 日 / 週 / 月 / セッション / プロジェクト / モデル / 呼び出し元 / ランタイム / バックエンド別の内訳を 1 ページずつ |
+| `get_budget` | 今月の予算の状態と、これまでのペースでの月末の見込み |
+| `get_usage` | 説明書: 引数、ページのめくり方、誤りの表（使用量そのものではない） |
+
+- **読むだけです。** 取り込み、トランスクリプトの読み取り、ファイルの書き込み、通信は
+  しません。書き込みを禁じたサンドボックスの中でも動きます。ストアを新しく保つのは
+  GUI・`watch`・`daemon` の役目です。答えには必ず最後の取り込み時刻が付き、30 分を
+  超えると注意書きも付きます。
+- **GUI で設定した予算は見えません。** `get_budget` は `config.toml` の `[budget]` か、
+  エージェントに伝えた金額を上限に使います。
+- **答えの行き先。** 答えは、エージェントが使うモデルの提供者へ渡ります。答えには
+  トークン数と時刻のほかに、**プロジェクトのパスとセッション ID** が入ります
+  （尋ねればローカルのモデルの呼び出しの分も）。
+  プロンプトと返答はストアに無いので、答えに入ることはありません。サーバーを
+  登録しなければ、何も変わりません。
 
 ## 単価
 
@@ -296,6 +337,7 @@ make vet        # host + linux + windows
 - [RFP（設計）](docs/ja/gem-usage-lens-rfp.ja.md) · [English](docs/en/gem-usage-lens-rfp.md)
 - [ADR-0002 — nagent の記録を読む](docs/ja/adr/0002-read-nagent-transcripts.ja.md) · [English](docs/en/adr/0002-read-nagent-transcripts.md)、
   その[詳細設計](docs/ja/nagent-support-design.ja.md) · [English](docs/en/nagent-support-design.md)
+- [ADR-0003 — MCP サーバー](docs/ja/adr/0003-mcp-server.ja.md) · [English](docs/en/adr/0003-mcp-server.md)
 - [gem-agent ADR-0057 — 会計レコード](https://github.com/nlink-jp/gem-agent/blob/main/docs/ja/adr/0057-usage-accounting-records.ja.md)
 
 ## ライセンス

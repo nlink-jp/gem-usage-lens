@@ -45,6 +45,8 @@ func run(args []string, version string, stdout, stderr io.Writer) int {
 		err = runWatch(rest)
 	case "daemon":
 		err = runDaemon(rest)
+	case "mcp":
+		err = runMCP(rest, version)
 	case "version", "-v", "--version":
 		fmt.Fprintln(stdout, versionLine(version))
 		return 0
@@ -88,6 +90,7 @@ Commands:
   doctor     Diagnose the resolved sessions roots / store / config paths
   watch      Poll and ingest continuously, printing live cost deltas
   daemon     Install/uninstall/status a periodic-ingest service (macOS launchd)
+  mcp        Serve the stored usage to an agent as a read-only MCP server (stdio)
   version    Print the version
 
 Run 'gem-usage-lens <command> -h' for command-specific flags.

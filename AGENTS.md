@@ -13,7 +13,8 @@ only calls this CLI's `--json` outputs.
 
 Current state: every command works end-to-end on the author's real data
 (`verify` reports 0 checksum mismatches): `ingest`, `reprice`, `report`,
-`budget`, `sessions`, `models`, `verify`, `doctor`, `watch`, `daemon`.
+`budget`, `sessions`, `models`, `verify`, `doctor`, `watch`, `daemon`,
+`mcp` (read-only MCP server, ADR-0003).
 
 ## Build & test
 
@@ -45,7 +46,9 @@ core/
   store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state (+first_resumed), FillProject [tested]
   ingest/               collect → price → store [tested]
   config/               strict TOML: [sources] [pricing.models] [budget] [tested]
+  query/                what a question selects and computes: ranges, filters, scope, comparison, budget — shared by CLI and MCP [tested]
   platform/             DefaultRoots (gem-agent, nagent), config search paths, data dir, launchd [tested]
+internal/mcpserver/     the MCP tools: argument reading, answer shapes, error codes, usage.md (the manual get_usage returns) [tested]
 docs/{en,ja}/           RFP (canonical design; a dated record — its price figures are superseded by core/pricing + CHANGELOG, and its `<YYYYMMDD-HHMMSS>.jsonl` file names by gem-agent ADR-0071 UUIDs)
 ```
 
@@ -151,7 +154,21 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
 - **Two roots, read every run (ADR-0002).** gem-agent's and nagent's roots are
   resolved per runtime (flag > config > `<RUNTIME>_STATE_DIR` > default) and
   must not overlap (`collect.CheckOverlap`, symlinks and case included) —
-  `ingest`, `watch`, `verify`, `doctor` refuse it. A missing root is skipped.
+  `ingest`, `watch`, `verify`, `doctor` refuse it. A missing root is skipped;
+  one that exists and cannot be read is an error, and a symlinked one is entered.
+- **A question is answered in `core/query`, once (ADR-0003 §7).** The CLI and the
+  MCP server both call it. Put no filter, range rule or sum in `cmd` or
+  `internal/mcpserver`: that is how the two start to disagree. The CLI's `--json`
+  is the GUI's contract and does not follow the MCP answers, or they it.
+- **`mcp` only reads.** `store.View` opens the store without creating or changing
+  a file (`mode=ro` with a `-wal`, `immutable=1` without, then a second look that
+  rereads if the file changed). Never use `store.Open` there: it creates the
+  directory, migrates and changes modes. A new column the answers need goes into
+  `view.go`'s `requiredColumns`, so that an old store says `store_outdated`.
+- **`ingest_runs` is written only by a run without `RootErrors`.** Anything else
+  would claim the store is current when it is not. Freshness takes the newest of
+  it, the offsets and the rows, because a GUI may bundle an older CLI that does
+  not write it.
 - **Only `model.Priced(kind)` decides pricing.** Vertex, `unknown` and `""`
   (pre-ADR-0002 rows) are priced, warned about and in the default scope;
   everything else (`openai`, local LLMs) is stored at $0, never "unpriced",
@@ -240,6 +257,9 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   — detailed design and development plan:
   [en](docs/en/nagent-support-design.md) /
   [ja](docs/ja/nagent-support-design.ja.md)
+- ADR-0003 MCP server:
+  [en](docs/en/adr/0003-mcp-server.md) /
+  [ja](docs/ja/adr/0003-mcp-server.ja.md)
 - nagent's evaluator at intake (source `intake`, header-less transcripts):
   [en](docs/en/intake-usage-design.md) /
   [ja](docs/ja/intake-usage-design.ja.md)

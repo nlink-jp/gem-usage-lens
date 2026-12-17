@@ -3,6 +3,7 @@ module github.com/nlink-jp/gem-usage-lens
 go 1.26
 
 require (
+	github.com/nlink-jp/mcptool v0.1.6
 	github.com/nlink-jp/toml v0.1.1
 	modernc.org/sqlite v1.38.2
 )
@@ -12,6 +13,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect
+	github.com/nlink-jp/mcp v0.4.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b // indirect
 	golang.org/x/sys v0.34.0 // indirect

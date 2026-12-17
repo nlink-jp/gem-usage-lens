@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`gem-usage-lens mcp`** — a read-only MCP server over stdio, so an agent can
+  read the stored usage: `get_summary`, `get_report` (a page at a time),
+  `get_budget` and the manual `get_usage` (ADR-0003). It never ingests or writes,
+  and works where nothing can be written. Answers carry project paths and
+  session ids to the provider of the agent's model; see the README.
+- Each `ingest` that read every root is recorded in the store (one-row table
+  `ingest_runs`), also when nothing was new, so that an answer can tell "nothing
+  was used" from "nothing was ingested". The table is created by itself.
+
 ### Fixed
 
 - `--since=-5d` was read as five days in the future, so `report` printed an

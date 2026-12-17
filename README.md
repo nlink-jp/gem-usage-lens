@@ -64,11 +64,13 @@ gem-usage-lens budget --limit-usd 100
 | `verify` | Check every transcript's accounting checksum (`prompt + output + thoughts + tool prompt == total`) under both roots; list files written before gem-agent ADR-0057, and nagent calls whose region had to be assumed. Fails only when it read no transcript at all (files it skips are listed, not counted). |
 | `doctor` | Show both resolved sessions roots (and where each came from), the config path (or every path searched) and the store path. |
 | `watch` | Poll and ingest continuously, printing live cost deltas (`--interval 5s`, `--backend-kind`). |
+| `mcp` | Serve the stored usage to an agent: a read-only MCP server over stdio. See [MCP server](#mcp-server). |
 | `daemon` | `install` / `uninstall` / `status` a launchd job that runs `ingest` periodically (macOS). Install it from the installed binary (Homebrew / PATH), not a development build that gets rebuilt. |
 
 `--since` accepts a date (`2026-09-01`), a datetime (`2026-09-01T09:00`),
 RFC 3339, a relative range (`7d`), `today`, or `month` (the 1st of the current
-month). Day and month boundaries follow `--tz` (local by default).
+month). `--until` takes the same forms and is included: a bare date, `today` and
+`month` run to their end. Day and month boundaries follow `--tz` (local by default).
 
 ### Report
 
@@ -148,6 +150,45 @@ Both bases are reported: USD and billed tokens. The pace line extrapolates the
 month linearly from what has elapsed; in the first 5% of the month it says
 "too early" instead of projecting from a single session. Limits default from
 `[budget]` in config.toml; flags override.
+
+### MCP server
+
+`gem-usage-lens mcp` lets an agent read the stored usage over stdio
+([ADR-0003](docs/en/adr/0003-mcp-server.md)):
+
+```bash
+claude mcp add gem-usage-lens -- gem-usage-lens mcp
+```
+
+Or in a client's configuration — a desktop app may not search your shell's
+`PATH`, so give the full path (`which gem-usage-lens`):
+
+```json
+{
+  "mcpServers": {
+    "gem-usage-lens": { "command": "/opt/homebrew/bin/gem-usage-lens", "args": ["mcp"] }
+  }
+}
+```
+
+| Tool | Answers |
+|------|---------|
+| `get_summary` | Totals of a period (default today), optionally beside the period before |
+| `get_report` | A breakdown by hour / day / week / month / session / project / model / source / runtime / backend, a page at a time |
+| `get_budget` | This month against the budget, with the forecast at the pace so far |
+| `get_usage` | The manual: every argument, paging, the error table (not the usage itself) |
+
+- **It only reads.** It never ingests, opens a transcript, writes a file or uses
+  the network, and it works in a sandbox that forbids writing. Something else
+  must keep the store current: the GUI, `watch`, or `daemon`. Every answer says
+  when the last ingest was, with a note once it is over 30 minutes old.
+- **A budget set in the GUI is not visible to it.** `get_budget` takes the limit
+  from `[budget]` in `config.toml`, or from an amount you tell the agent.
+- **Where the answers go.** An answer reaches the provider of the model your
+  agent runs on. Answers hold **project paths and session ids**, with token
+  counts and times — of calls to a local model too, when asked for. Prompts and
+  replies are not in the store, so they cannot be in an answer. Nothing changes
+  unless you register the server.
 
 ## Pricing
 
@@ -317,6 +358,7 @@ make vet        # host + linux + windows
 - [RFP (design)](docs/en/gem-usage-lens-rfp.md) · [日本語](docs/ja/gem-usage-lens-rfp.ja.md)
 - [ADR-0002 — reading nagent's transcripts](docs/en/adr/0002-read-nagent-transcripts.md) · [日本語](docs/ja/adr/0002-read-nagent-transcripts.ja.md),
   and its [detailed design](docs/en/nagent-support-design.md) · [日本語](docs/ja/nagent-support-design.ja.md)
+- [ADR-0003 — the MCP server](docs/en/adr/0003-mcp-server.md) · [日本語](docs/ja/adr/0003-mcp-server.ja.md)
 - [gem-agent ADR-0057 — accounting records](https://github.com/nlink-jp/gem-agent/blob/main/docs/en/adr/0057-usage-accounting-records.md)
 
 ## License
