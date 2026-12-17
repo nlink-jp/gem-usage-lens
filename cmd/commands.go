@@ -432,8 +432,9 @@ func runReport(args []string) error {
 		if end == 0 {
 			end = now.Unix()
 		}
-		span := end - sinceU
-		prev, prevExcluded, err := load(sinceU-span, sinceU)
+		// Both ends are included, so the previous period stops one second
+		// before this one starts, and neither end reaches 0 ("unbounded").
+		prev, prevExcluded, err := load(max(sinceU-(end-sinceU)-1, 1), max(sinceU-1, 1))
 		if err != nil {
 			return err
 		}

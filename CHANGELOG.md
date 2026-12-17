@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is now an error.
 - `--until today` stopped at today's midnight and left today out. It now runs to
   the end of today, as a date written out does.
+- `report --compare` counted the records of the boundary second in both
+  periods. The previous period now ends one second before the current one
+  begins, and is exactly as long.
 
 ## [0.3.2] - 2026-12-03
 
