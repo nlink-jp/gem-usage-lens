@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
+	"github.com/nlink-jp/gem-usage-lens/core/calendar"
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 )
 
@@ -31,13 +32,14 @@ type Window struct {
 	End   time.Time // the next 1st, 00:00 local (exclusive)
 }
 
-// MonthWindow returns the calendar month containing now, in loc. Calendar
-// arithmetic (AddDate) so a DST change inside the month keeps the boundary
-// at local midnight.
+// MonthWindow returns the calendar month containing now, in loc, by the calendar
+// and not by hours, so a clock change inside the month does not move its ends.
 func MonthWindow(now time.Time, loc *time.Location) Window {
 	n := now.In(loc)
-	start := time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, loc)
-	return Window{Start: start, End: start.AddDate(0, 1, 0)}
+	return Window{
+		Start: calendar.DayStart(n.Year(), n.Month(), 1, loc),
+		End:   calendar.DayStart(n.Year(), n.Month()+1, 1, loc),
+	}
 }
 
 // Consumption is what the records inside the window spent.

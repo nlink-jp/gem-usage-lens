@@ -241,3 +241,28 @@ func TestSortRowsByTime(t *testing.T) {
 		t.Fatalf("key order kept: %v %v", err, rows)
 	}
 }
+
+// The series begins and ends with the days asked for, also where the clocks
+// skip a midnight inside it or at its start.
+func TestDenseTimeRows_WithoutAMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago") // 2026-09-06 begins at 01:00
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	for _, from := range []int{5, 6} {
+		rows := DenseTimeRows(nil, ByDay, time.Date(2026, 9, from, 12, 0, 0, 0, loc), time.Date(2026, 9, 8, 9, 0, 0, 0, loc), loc)
+		if len(rows) != 9-from || rows[0].Key != time.Date(2026, 9, from, 12, 0, 0, 0, loc).Format("2006-01-02") || rows[len(rows)-1].Key != "2026-09-08" {
+			t.Errorf("from the %dth: %+v", from, rows)
+		}
+	}
+	// Half an hour at a time: the last hour is there though the steps no longer
+	// fall on the hour.
+	lh, err := time.LoadLocation("Australia/Lord_Howe") // 2026-10-04 02:00 becomes 02:30
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	rows := DenseTimeRows(nil, ByHour, time.Date(2026, 10, 4, 1, 0, 0, 0, lh), time.Date(2026, 10, 4, 5, 10, 0, 0, lh), lh)
+	if len(rows) != 5 || rows[4].Key != "2026-10-04 05h" {
+		t.Errorf("hours = %+v", rows)
+	}
+}

@@ -191,7 +191,7 @@ What moves to `core/query` has known defects. Each is fixed in its own commit:
    success → an error. Without this a run would be recorded as complete. An
    unreadable part below the root is skipped as before.
 
-Four more of the same kind turned up during the implementation and were fixed too:
+Five more of the same kind turned up during the implementation and were fixed too:
 
 4. A source that is itself a symlink was not entered and gave zero records → it is
    entered.
@@ -202,6 +202,9 @@ Four more of the same kind turned up during the implementation and were fixed to
    the form only.
 7. A `config.toml` in a place this process may not look at was taken for absent →
    an error. `get_budget` would otherwise overlook a budget without a word.
+8. A date, or the start of a month, whose midnight daylight saving skips (Chile and
+   others) was read as 23:00 of the day before → it begins at its first instant, the
+   clock change (`core/calendar`).
 
 ## Where the information goes
 
@@ -244,7 +247,7 @@ The main tests:
 
 ## Consequences
 
-- nlink-jp/mcp, mcptool and pathguard (through mcptool) become dependencies.
+- nlink-jp/mcp and mcptool become dependencies.
 - The GUI needs no change. Two things would be changes in its repository: bundling
   the new CLI (the `note` of §3 during idle hours goes away), and sharing the GUI's
   budget with config.toml (not asked for here).

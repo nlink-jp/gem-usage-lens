@@ -49,6 +49,7 @@ make vet        # host + GOOS=windows + GOOS=linux
 - `core/pricing` + `core/cost` — rate table + pure cost engine
 - `core/aggregate` — group-by / summary · `core/budget` — month window / forecast
 - `core/store` — SQLite · `core/ingest` — orchestration
+- `core/calendar` — when a date begins (never `time.Date(…, 0, 0, 0, 0, loc)`)
 - `core/query` — ranges, filters, comparison, budget (CLI + MCP)
 - `internal/mcpserver` — the read-only MCP tools (ADR-0003)
 - `core/config` — strict TOML · `core/platform` — paths / launchd

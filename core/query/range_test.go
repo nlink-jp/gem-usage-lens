@@ -201,3 +201,26 @@ func TestParseInstant_Forms(t *testing.T) {
 		t.Fatalf("until: %v", time.Unix(u, 0).In(tokyo))
 	}
 }
+
+// A date, today and the end of either are that date's own hours, also where the
+// clocks skip its midnight.
+func TestDatesWithoutAMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago") // 2026-09-06 begins at 01:00
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	now := time.Date(2026, 9, 6, 15, 0, 0, 0, loc)
+	first := time.Date(2026, 9, 6, 1, 0, 0, 0, loc).Unix()
+	last := time.Date(2026, 9, 6, 23, 59, 59, 0, loc).Unix()
+	for _, s := range []string{"2026-09-06", "today"} {
+		if got, err := ParseInstant(s, loc, now); err != nil || got != first {
+			t.Errorf("since %s = %s, %v", s, time.Unix(got, 0).In(loc), err)
+		}
+		if got, err := ParseEnd(s, loc, now); err != nil || got != last {
+			t.Errorf("until %s = %s, %v", s, time.Unix(got, 0).In(loc), err)
+		}
+	}
+	if got, err := ParseEnd("2026-09-05", loc, now); err != nil || got != first-1 {
+		t.Errorf("until the day before = %s, %v", time.Unix(got, 0).In(loc), err)
+	}
+}

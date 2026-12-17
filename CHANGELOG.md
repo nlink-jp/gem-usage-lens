@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A date whose midnight the clocks skip (Chile, Cuba, Egypt) was read as 23:00
+  of the day before.** `--since`, `--until`, `today` and `month` then took in an hour of
+  the previous day or left out the last hour of their own, and `--dense` began a
+  day early or lost its last day. The budget month was off
+  likewise when its 1st was such a date. A date now begins at the clock change.
+- `--dense` by the hour could lose the last hour where the clocks change by half
+  an hour (Lord Howe Island).
 - `--since=-5d` was read as five days in the future, so `report` printed an
   empty result and exited 0. A negative relative range, or one over a century,
   is now an error.

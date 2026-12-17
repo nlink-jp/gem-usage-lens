@@ -46,6 +46,7 @@ core/
   store/                SQLite (modernc.org/sqlite), record_key PK, ingest_state (+first_resumed), FillProject [tested]
   ingest/               collect → price → store [tested]
   config/               strict TOML: [sources] [pricing.models] [budget] [tested]
+  calendar/             DayStart: a date's first instant, also where the clocks skip its midnight [tested]
   query/                what a question selects and computes: ranges, filters, scope, comparison, budget — shared by CLI and MCP [tested]
   platform/             DefaultRoots (gem-agent, nagent), config search paths, data dir, launchd [tested]
 internal/mcpserver/     the MCP tools: argument reading, answer shapes, error codes, usage.md (the manual get_usage returns) [tested]

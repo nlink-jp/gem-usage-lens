@@ -42,6 +42,22 @@ func TestMonthWindowLocalCalendar(t *testing.T) {
 	}
 }
 
+// Where the clocks skip the midnight of the 1st, the month begins at the change
+// and the one before it ends there.
+func TestMonthWindowWithoutAMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Asuncion") // 2017-10-01 begins at 01:00
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	first := time.Date(2017, 10, 1, 1, 0, 0, 0, loc)
+	if w := MonthWindow(time.Date(2017, 10, 10, 0, 0, 0, 0, loc), loc); !w.Start.Equal(first) {
+		t.Errorf("October begins %s", w.Start)
+	}
+	if w := MonthWindow(time.Date(2017, 9, 10, 0, 0, 0, 0, loc), loc); !w.End.Equal(first) {
+		t.Errorf("September ends %s", w.End)
+	}
+}
+
 func TestConsumeUsesBilledTokens(t *testing.T) {
 	recs := []model.PricedRecord{
 		{UsageRecord: model.UsageRecord{Usage: model.Usage{Prompt: 100, Output: 10, Thoughts: 5, Cached: 80, Total: 115}}, Cost: model.Cost{ListPriceUSD: 1.5}},
