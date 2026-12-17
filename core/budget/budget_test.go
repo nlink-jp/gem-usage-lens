@@ -169,3 +169,15 @@ func TestPercentPairSumsTo100(t *testing.T) {
 		t.Fatalf("162 → %d/%d", u, r)
 	}
 }
+
+// At a pace that reaches the limit only centuries from now there is no day to
+// name this month, on any processor.
+func TestProjectFarFromTheLimit(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ used, limit float64 }{{0.01, 100}, {10_000, 1e9}, {1e-9, 1e12}} {
+		f := Project(c.used, c.limit, MonthWindow(now, time.UTC), now, 80)
+		if f == nil || f.ExhaustionAt != nil {
+			t.Errorf("%v of %v: %+v, want no exhaustion", c.used, c.limit, f)
+		}
+	}
+}

@@ -135,8 +135,10 @@ func Project(used, limit float64, w Window, now time.Time, warnPercent float64) 
 	var exhaustion *time.Time
 	rate := used / elapsed
 	if used < limit && rate > 0 {
-		hit := now.Add(time.Duration((limit - used) / rate * float64(time.Second))).Truncate(time.Second)
-		if !hit.After(w.End) {
+		// Compared as seconds: years from now would overflow a Duration, and the
+		// result of that conversion depends on the processor.
+		if left := (limit - used) / rate; left <= w.End.Sub(now).Seconds() {
+			hit := now.Add(time.Duration(left * float64(time.Second))).Truncate(time.Second)
 			exhaustion = &hit
 		}
 	}
