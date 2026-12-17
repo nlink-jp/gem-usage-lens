@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `report --compare` counted the records of the boundary second in both
   periods. The previous period now ends one second before the current one
   begins, and is exactly as long.
+- A sessions root that exists but cannot be read was taken for an empty one, and
+  `ingest` reported success. It is now an error naming the root; the other root
+  is still ingested. A root that does not exist stays normal.
+- A sessions root that is itself a symlink was never entered, so nothing under
+  it was ingested.
 
 ## [0.3.2] - 2026-12-03
 
