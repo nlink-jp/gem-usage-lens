@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `--since=-5d` was read as five days in the future, so `report` printed an
   empty result and exited 0. A negative relative range, or one over a century,
   is now an error.
+- `--until today` stopped at today's midnight and left today out. It now runs to
+  the end of today, as a date written out does.
 
 ## [0.3.2] - 2026-12-03
 

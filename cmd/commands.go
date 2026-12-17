@@ -206,6 +206,9 @@ func parseSince(s string, loc *time.Location, now time.Time) (int64, error) {
 // parseUntil is like parseSince but a bare date is treated inclusively (end
 // of day) in loc; a datetime is exact.
 func parseUntil(s string, loc *time.Location, now time.Time) (int64, error) {
+	if strings.TrimSpace(s) == "today" {
+		s = now.In(loc).Format("2006-01-02")
+	}
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return 0, nil
