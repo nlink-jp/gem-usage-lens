@@ -537,7 +537,17 @@ func fileURI(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	return (&url.URL{Scheme: "file", Path: path}).String()
+	return slashedURI(filepath.ToSlash(path))
+}
+
+// slashedURI builds the URI of an absolute path with forward slashes. A
+// Windows path ("C:/…") gets the leading slash a URI path needs: without it
+// the drive would be read as the URI's host.
+func slashedURI(slashed string) string {
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
 // readOnlyURI opens path without writing anything beside it. A read-only

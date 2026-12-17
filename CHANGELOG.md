@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is still ingested. A root that does not exist stays normal.
 - A sessions root that is itself a symlink was never entered, so nothing under
   it was ingested.
+- On Windows the store's path was handed to SQLite as `file://C:…`, which names
+  a host instead of a drive. It now has the leading slash. Checked by a test of
+  the path's form, not on a Windows machine.
 
 ## [0.3.2] - 2026-12-03
 
