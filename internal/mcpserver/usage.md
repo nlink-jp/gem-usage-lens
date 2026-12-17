@@ -33,8 +33,8 @@ cost is too low.
 
 Answers carry `data`:
 
-- `last_ingest_at` — the last time the store shows an ingest at work, or `null`.
-  An ingest that could not read everything does not count.
+- `last_ingest_at` — the last ingest the store shows, or `null`. One that was cut
+  short, or left out or could not read one of the places it reads, does not count.
 - `newest_record_at` — the newest usage record, or `null`.
 - `note` — there only when recent usage **may** be missing: the last ingest is
   over 30 minutes old or unknown, or it skipped files. Pass it on to the user.

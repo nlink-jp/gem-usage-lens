@@ -30,11 +30,11 @@ type Reader interface {
 
 // Freshness is how recent the stored data is.
 type Freshness struct {
-	// LastIngest is the last moment the store shows an ingest at work: a
-	// finished run, a file read to a new offset, or a record stored. Runs of a
-	// build without ingest_runs leave only the latter two, and only when there
-	// was something new. What a run that did not read every root left does not
-	// count. Zero when there is no trace at all.
+	// LastIngest is when an ingest last read every root and finished. A build
+	// without ingest_runs leaves only the times of the files and records it
+	// stored, and only when there was something new; those count as well. What a
+	// newer build stored in a run that did not finish, or did not read every
+	// root, does not. Zero when there is nothing to go by.
 	LastIngest time.Time
 	// FileErrors is how many files that run skipped because they could not be
 	// read; 0 when the last ingest left no count.
@@ -188,14 +188,14 @@ func queryFreshness(q queryer) (Freshness, error) {
 		return f, err
 	}
 	if len(cols) > 0 {
-		var at, partial int64
+		var at, marked int64
 		var fileErrors int
-		err := q.QueryRow("SELECT finished_at, file_errors, partial_at FROM ingest_runs WHERE id = 1").Scan(&at, &fileErrors, &partial)
+		err := q.QueryRow("SELECT finished_at, file_errors, stored_at FROM ingest_runs WHERE id = 1").Scan(&at, &fileErrors, &marked)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return f, err
 		}
-		if last <= partial {
-			last = 0 // left by a run that did not read every root; at holds what was known before it
+		if last <= marked {
+			last = 0 // this build's own writes: only a finished run counts, and at holds it
 		}
 		// A later trace belongs to another run, whose skipped files are unknown.
 		if err == nil && at >= last {

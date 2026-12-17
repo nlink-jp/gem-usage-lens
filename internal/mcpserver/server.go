@@ -90,7 +90,7 @@ func describe(f store.Freshness, now time.Time, loc *time.Location) data {
 	age := now.Sub(f.LastIngest)
 	switch {
 	case f.LastIngest.IsZero():
-		d.Note = "The store shows no ingest, so recent usage may be missing. " + how
+		d.Note = "The store shows no ingest that read everything, so recent usage may be missing. " + how
 	case age > staleAfter:
 		d.Note = fmt.Sprintf("The last ingest the store shows was %s ago, so later usage may be missing. %s", roughly(age), how)
 	case f.FileErrors > 0:

@@ -234,7 +234,8 @@ func TestFreshness(t *testing.T) {
 	}
 
 	addRecords(t, path, rec("a", 5000), rec("undated", 0))
-	execRaw(t, path, "UPDATE usage_records SET ingested_at = 6000")
+	// As an older build leaves it, which does not know the table.
+	execRaw(t, path, "UPDATE usage_records SET ingested_at = 6000", "DELETE FROM ingest_runs")
 	if f := freshnessOf(t, path); f.LastIngest.Unix() != 6000 || f.NewestRecord.Unix() != 5000 {
 		t.Errorf("from the records: %+v", f)
 	}
@@ -280,43 +281,59 @@ func TestView_ThroughASymlinkSeesTheWAL(t *testing.T) {
 	}
 }
 
-// What a run that did not read everything stored is no sign of being current;
-// a later trace is, whoever left it.
-func TestFreshness_AfterAPartialIngest(t *testing.T) {
+// Only a finished run says the store is current. What this build stores before
+// that does not, however the run ends: partial, killed, or beside another one.
+// An older build's trace does, and a later run must not lose it.
+func TestFreshness_OnlyAFinishedRunCounts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
-	partial := func() {
+	open := func() Store {
 		t.Helper()
 		st, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer st.Close()
-		before, err := st.Freshness()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.Upsert([]model.PricedRecord{rec(fmt.Sprint(time.Now().UnixNano()), 100)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.RecordPartialIngest(before); err != nil {
+		t.Cleanup(func() { st.Close() })
+		return st
+	}
+	i := 0
+	begin := func(st Store) {
+		t.Helper()
+		if err := st.BeginIngest(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	partial()
+	store := func(st Store) {
+		t.Helper()
+		i++
+		if _, err := st.Upsert([]model.PricedRecord{rec(fmt.Sprint("r", i), 100)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := open(), open()
+	begin(a)
+	store(a) // and never ends
+	begin(b) // beside it
+	store(b)
 	if f := freshnessOf(t, path); !f.LastIngest.IsZero() || f.NewestRecord.IsZero() {
-		t.Errorf("the first run was partial: %+v, want no known ingest", f)
+		t.Errorf("no run has finished: %+v, want no known ingest", f)
 	}
 	execRaw(t, path, "UPDATE ingest_runs SET finished_at = 8000, file_errors = 3")
-	partial()
+	begin(a)
+	store(a)
 	if f := freshnessOf(t, path); f.LastIngest.Unix() != 8000 || f.FileErrors != 3 {
-		t.Errorf("partial after a complete run: %+v, want what the complete one left", f)
+		t.Errorf("stored after a finished run: %+v, want what that one left", f)
 	}
-	// An older build, which records no runs, ingested at 9000, before the next
-	// partial run: that run must not lose it.
-	execRaw(t, path, "UPDATE ingest_runs SET partial_at = 8500", "UPDATE usage_records SET ingested_at = 9000")
-	partial()
+	execRaw(t, path, "UPDATE ingest_runs SET stored_at = 8500", "UPDATE usage_records SET ingested_at = 9000")
+	begin(a)
+	store(a)
 	if f := freshnessOf(t, path); f.LastIngest.Unix() != 9000 || f.FileErrors != 0 {
-		t.Errorf("partial after an older build's run: %+v, want 9000", f)
+		t.Errorf("stored after an older build's run: %+v, want 9000", f)
+	}
+	if err := a.RecordIngestRun(2); err != nil {
+		t.Fatal(err)
+	}
+	if f := freshnessOf(t, path); time.Since(f.LastIngest) > time.Minute || f.FileErrors != 2 {
+		t.Errorf("finished: %+v, want now", f)
 	}
 }
 

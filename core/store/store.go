@@ -52,13 +52,11 @@ type Store interface {
 	// new: that is what tells "nothing was used" from "nothing was ingested".
 	RecordIngestRun(fileErrors int) error
 
-	// RecordPartialIngest notes that an ingest which did not read every root
-	// ended now. What it stored is no sign that the store is current, so
-	// Freshness stays at before, read when that ingest began.
-	RecordPartialIngest(before Freshness) error
-
-	// Freshness reports how recent the stored data is.
-	Freshness() (Freshness, error)
+	// BeginIngest goes before anything an ingest stores. Every write from then on
+	// is marked as this build's and is no sign that the store is current; only
+	// RecordIngestRun says that. What an older build ingested, which leaves no
+	// other trace, is taken over first.
+	BeginIngest() error
 
 	// FillProject names the project of the rows from one transcript — the
 	// keys keyBase@<offset> — that were stored without one, and returns how
@@ -118,12 +116,14 @@ CREATE TABLE IF NOT EXISTS ingest_state (
   updated_at  INTEGER
 );
 
--- One row: the last ingest that read every root and finished.
+-- One row. finished_at and file_errors: the last ingest that read every root
+-- and finished, or what BeginIngest took over; 0 when there is none. stored_at:
+-- when a build that keeps this table last stored anything.
 CREATE TABLE IF NOT EXISTS ingest_runs (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
   finished_at INTEGER NOT NULL,
   file_errors INTEGER NOT NULL,
-  partial_at  INTEGER NOT NULL DEFAULT 0
+  stored_at   INTEGER NOT NULL DEFAULT 0
 );
 `
 
@@ -297,6 +297,10 @@ func (s *sqliteStore) Upsert(recs []model.PricedRecord) (int, error) {
 		if n, _ := res.RowsAffected(); n > 0 {
 			inserted++
 		}
+	}
+	if _, err := tx.Exec(markStored, now); err != nil {
+		tx.Rollback()
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return inserted, err
@@ -492,16 +496,28 @@ func (s *sqliteStore) SetIngestState(path string, size, mtime, offset int64, ps 
 	if ps.Known {
 		first = sql.NullInt64{Int64: ps.FirstResumed, Valid: true}
 	}
-	_, err := s.db.Exec(
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if _, err := tx.Exec(markStored, now); err != nil {
+		return err
+	}
+	_, err = tx.Exec(
 		`INSERT INTO ingest_state (path, size, mtime, last_offset, updated_at, first_resumed)
 		 VALUES (?,?,?,?,?,?)
 		 ON CONFLICT(path) DO UPDATE SET
 		   size=excluded.size, mtime=excluded.mtime,
 		   last_offset=excluded.last_offset, updated_at=excluded.updated_at,
 		   first_resumed=excluded.first_resumed`,
-		path, size, mtime, offset, time.Now().Unix(), first,
+		path, size, mtime, offset, now, first,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *sqliteStore) RecordIngestRun(fileErrors int) error {
@@ -514,24 +530,26 @@ func (s *sqliteStore) RecordIngestRun(fileErrors int) error {
 	return err
 }
 
-func (s *sqliteStore) RecordPartialIngest(before Freshness) error {
-	var at int64
-	if !before.LastIngest.IsZero() {
-		at = before.LastIngest.Unix()
+// markStored goes into the transaction of every write whose time queryFreshness
+// would otherwise take for an ingest at work. An ingest that is killed, fails or
+// runs beside another one is therefore marked as far as it got.
+const markStored = `INSERT INTO ingest_runs (id, finished_at, file_errors, stored_at) VALUES (1,0,0,?)
+	 ON CONFLICT(id) DO UPDATE SET stored_at=max(stored_at, excluded.stored_at)`
+
+func (s *sqliteStore) BeginIngest() error {
+	f, err := queryFreshness(s.db)
+	if err != nil || f.LastIngest.IsZero() {
+		return err
 	}
 	// A complete run may have ended meanwhile; the later of the two stands.
-	_, err := s.db.Exec(
-		`INSERT INTO ingest_runs (id, finished_at, file_errors, partial_at) VALUES (1,?,?,?)
-		 ON CONFLICT(id) DO UPDATE SET
-		   file_errors=CASE WHEN excluded.finished_at > finished_at THEN excluded.file_errors ELSE file_errors END,
-		   finished_at=max(finished_at, excluded.finished_at),
-		   partial_at=excluded.partial_at`,
-		at, before.FileErrors, time.Now().Unix(),
+	_, err = s.db.Exec(
+		`INSERT INTO ingest_runs (id, finished_at, file_errors) VALUES (1,?,?)
+		 ON CONFLICT(id) DO UPDATE SET finished_at=excluded.finished_at, file_errors=excluded.file_errors
+		 WHERE excluded.finished_at > finished_at`,
+		f.LastIngest.Unix(), f.FileErrors,
 	)
 	return err
 }
-
-func (s *sqliteStore) Freshness() (Freshness, error) { return queryFreshness(s.db) }
 
 // fillProjectWhere selects one transcript's rows without a project. Keys are
 // keyBase + "@" + decimal offset, so the range [keyBase@, keyBase A) holds them
@@ -572,6 +590,10 @@ func (s *sqliteStore) FillProject(keyBase, project string) (int64, error) {
 func CountGemAgentRowsBySessionReadOnly(path string, ids []string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
+	}
+	path, err := followLink(path)
+	if err != nil {
+		return 0, err
 	}
 	st, err := stateOf(path)
 	if err != nil {

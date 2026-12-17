@@ -166,11 +166,12 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   rereads if the file changed). Never use `store.Open` there: it creates the
   directory, migrates and changes modes. A new column the answers need goes into
   `view.go`'s `requiredColumns`, so that an old store says `store_outdated`.
-- **`ingest_runs` is written only by a run without `RootErrors`.** Anything else
-  would claim the store is current when it is not. Freshness takes the newest of
-  it, the offsets and the rows, because a GUI may bundle an older CLI that does
-  not write it. A run that read only a part calls `RecordPartialIngest`, so that
-  the rows it stored do not count as a sign of being current.
+- **Only a run without `RootErrors` writes `finished_at` in `ingest_runs`.**
+  Anything else would claim the store is current when it is not. Freshness also
+  takes the times of the offsets and the rows, because a GUI may bundle an older
+  CLI that does not write the table. So a write that stamps one of those must
+  carry `markStored` in its transaction: that tells this build's own rows, which
+  prove nothing, from an older build's.
 - **Only `model.Priced(kind)` decides pricing.** Vertex, `unknown` and `""`
   (pre-ADR-0002 rows) are priced, warned about and in the default scope;
   everything else (`openai`, local LLMs) is stored at $0, never "unpriced",

@@ -464,6 +464,14 @@ func TestReadOnlyCountLeavesNoSidecars(t *testing.T) {
 	if n, err := CountGemAgentRowsBySessionReadOnly(p, []string{"u1"}); err != nil || n != 2 {
 		t.Fatalf("with a writer open the WAL's rows count too: %d %v", n, err)
 	}
+	// Through a link too: SQLite keeps the -wal beside the file it leads to.
+	link := filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(p, link); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if n, err := CountGemAgentRowsBySessionReadOnly(link, []string{"u1"}); err != nil || n != 2 {
+		t.Fatalf("through a link: %d, %v", n, err)
+	}
 }
 
 // A path is a path, not a DSN: a "?" in a directory name must not be read as

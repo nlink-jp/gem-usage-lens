@@ -82,7 +82,7 @@ The server opens the store read-only and touches no transcript. Ingesting,
 Whenever `ingest.Run` ends without an error, it writes the time and the number of
 files it skipped as unreadable (`FileErrors`) to a new one-row table,
 `ingest_runs` — also when nothing was new. A run in which a root could not be read
-(`RootErrors`) is not written. A root that does not exist is a product not in use,
+(`RootErrors`) does not write that time. A root that does not exist is a product not in use,
 and normal.
 
 Every answer with totals carries `data`:
@@ -99,10 +99,13 @@ ingests, and that does not update `ingest_runs`. There, `note` appears after a
 while without new usage. A store without the table is not `store_outdated`; the
 other two times answer.
 
-A run that read only a part stores new records too. The other two times would then
-advance, and what could not be read would look current. So such a run writes to
-`ingest_runs` when it ended and what `last_ingest_at` was before it began, and the
-times it left do not count.
+New records also reach the store while an ingest is at work, in one that read only a
+part, and in one that was cut short. The other two times would then advance, and
+what was not read would look current. So every write of records also writes its time
+to `stored_at` in `ingest_runs`, in the same transaction, and times up to that one do
+not count. Only a run that read everything to the end says the store is current. What
+an older CLI ingested leaves no `stored_at`; the next ingest takes it over as it
+begins.
 
 ### 4. Four tools
 
