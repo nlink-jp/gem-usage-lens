@@ -157,6 +157,10 @@ func resolveTZ(s string) (*time.Location, error) {
 	}
 }
 
+// maxRelativeDays bounds "Nd" at a century: far past any record, and small
+// enough that the calendar arithmetic cannot overflow.
+const maxRelativeDays = 36500
+
 // parseSince interprets a date (YYYY-MM-DD), a datetime, RFC3339, a relative
 // "Nd", "today", or "month" (the 1st of the current month, 00:00), in loc.
 // Empty means unbounded (0). `now` is injected for tests.
@@ -176,6 +180,10 @@ func parseSince(s string, loc *time.Location, now time.Time) (int64, error) {
 		k, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
 		if err != nil {
 			return 0, fmt.Errorf("bad relative range %q (want e.g. 7d)", s)
+		}
+		// "-5d" would count forward, into days that have no records yet.
+		if k < 0 || k > maxRelativeDays {
+			return 0, fmt.Errorf("bad relative range %q (want 0d to %dd, counted back from now)", s, maxRelativeDays)
 		}
 		return n.AddDate(0, 0, -k).Unix(), nil
 	default:

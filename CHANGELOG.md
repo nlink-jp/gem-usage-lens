@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `--since=-5d` was read as five days in the future, so `report` printed an
+  empty result and exited 0. A negative relative range, or one over a century,
+  is now an error.
+
 ## [0.3.2] - 2026-12-03
 
 ### Added
