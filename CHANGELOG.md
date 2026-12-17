@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is still ingested. A root that does not exist stays normal.
 - A sessions root that is itself a symlink was never entered, so nothing under
   it was ingested.
+- A `config.toml` in a directory this process may not read was passed over, so
+  the built-in prices and no budget applied without a word. It is now an error
+  naming the file.
 - On Windows the store's path was handed to SQLite as `file://C:…`, which names
   a host instead of a drive. It now has the leading slash. Checked by a test of
   the path's form, not on a Windows machine.

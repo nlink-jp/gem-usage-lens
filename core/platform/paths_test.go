@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -65,5 +66,31 @@ func TestDataDir(t *testing.T) {
 	d, err := DataDir()
 	if err != nil || !strings.HasPrefix(d, home) || !strings.HasSuffix(d, AppName) {
 		t.Fatalf("%s %v", d, err)
+	}
+}
+
+// A config that is there but out of reach is named, not passed over: passing
+// it over would run on the built-in prices and no budget without a word.
+func TestConfigFilePathNamesAConfigItMayNotReach(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := filepath.Join(home, ".config", AppName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, ConfigFileName)
+	if err := os.WriteFile(want, []byte("[budget]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := os.Stat(want); err == nil {
+		t.Skip("directory modes do not bind here (root, or Windows)")
+	}
+	if got, found, err := ConfigFilePath(); err != nil || !found || got != want {
+		t.Errorf("got %q found=%v err=%v, want %q", got, found, err, want)
 	}
 }

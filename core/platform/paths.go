@@ -4,6 +4,8 @@
 package platform
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -71,7 +73,9 @@ func ConfigSearchPaths() ([]string, error) {
 const ConfigFileName = "config.toml"
 
 // ConfigFilePath returns the first existing config.toml among the search
-// paths (found=true), or the canonical location to create one (found=false).
+// paths (found=true), or the canonical location to create one (found=false). A
+// path this process may not look at counts as found, so that loading it fails
+// by name: passing it over would run on the defaults without a word.
 func ConfigFilePath() (path string, found bool, err error) {
 	dirs, err := ConfigSearchPaths()
 	if err != nil {
@@ -79,7 +83,8 @@ func ConfigFilePath() (path string, found bool, err error) {
 	}
 	for _, d := range dirs {
 		p := filepath.Join(d, ConfigFileName)
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		fi, err := os.Stat(p)
+		if errors.Is(err, fs.ErrPermission) || (err == nil && !fi.IsDir()) {
 			return p, true, nil
 		}
 	}
