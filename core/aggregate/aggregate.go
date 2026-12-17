@@ -3,6 +3,7 @@ package aggregate
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -147,6 +148,38 @@ func (r Row) OnlyNonVertex() bool {
 	return r.Records > 0 && r.Records == r.NonVertexRecords
 }
 
+// add counts one record into the bucket.
+func (row *Row) add(r *model.PricedRecord) {
+	row.Records++
+	row.PromptTokens += r.Usage.Prompt
+	row.OutputTokens += r.Usage.Output
+	row.ThoughtsTokens += r.Usage.Thoughts
+	row.CachedTokens += r.Usage.Cached
+	row.ToolPromptTokens += r.Usage.ToolPrompt
+	row.TotalTokens += r.Usage.BilledTokens()
+	row.CostUSD += r.Cost.ListPriceUSD
+	if r.Partial {
+		row.PartialRecords++
+	}
+	if !model.Priced(r.BackendKind) {
+		row.NonVertexRecords++
+		row.NonVertexTokens += r.Usage.BilledTokens()
+	}
+	if !r.Timestamp.IsZero() {
+		if row.first.IsZero() || r.Timestamp.Before(row.first) {
+			row.first = r.Timestamp
+		}
+		if r.Timestamp.After(row.last) {
+			row.last = r.Timestamp
+		}
+	}
+}
+
+// stampBounds writes the bounds in their JSON form, once every record is in.
+func (row *Row) stampBounds(loc *time.Location) {
+	row.FirstRecord, row.LastRecord = stamp(row.first, loc), stamp(row.last, loc)
+}
+
 // stamp formats a bound for the JSON contract: whole seconds, in loc.
 func stamp(t time.Time, loc *time.Location) string {
 	if t.IsZero() {
@@ -172,29 +205,7 @@ func Aggregate(recs []model.PricedRecord, dims []Dimension, loc *time.Location) 
 			row = &Row{Key: key}
 			byKey[key] = row
 		}
-		row.Records++
-		row.PromptTokens += r.Usage.Prompt
-		row.OutputTokens += r.Usage.Output
-		row.ThoughtsTokens += r.Usage.Thoughts
-		row.CachedTokens += r.Usage.Cached
-		row.ToolPromptTokens += r.Usage.ToolPrompt
-		row.TotalTokens += r.Usage.BilledTokens()
-		row.CostUSD += r.Cost.ListPriceUSD
-		if r.Partial {
-			row.PartialRecords++
-		}
-		if !model.Priced(r.BackendKind) {
-			row.NonVertexRecords++
-			row.NonVertexTokens += r.Usage.BilledTokens()
-		}
-		if !r.Timestamp.IsZero() {
-			if row.first.IsZero() || r.Timestamp.Before(row.first) {
-				row.first = r.Timestamp
-			}
-			if r.Timestamp.After(row.last) {
-				row.last = r.Timestamp
-			}
-		}
+		row.add(r)
 	}
 
 	keys := make([]string, 0, len(byKey))
@@ -205,19 +216,74 @@ func Aggregate(recs []model.PricedRecord, dims []Dimension, loc *time.Location) 
 
 	out := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		row := *byKey[k]
-		row.FirstRecord, row.LastRecord = stamp(row.first, loc), stamp(row.last, loc)
-		out = append(out, row)
+		byKey[k].stampBounds(loc)
+		out = append(out, *byKey[k])
 	}
 	return out, nil
 }
 
 func keyFor(r *model.PricedRecord, dims []Dimension, loc *time.Location) string {
+	return strings.Join(valuesFor(r, dims, loc), "|")
+}
+
+func valuesFor(r *model.PricedRecord, dims []Dimension, loc *time.Location) []string {
 	parts := make([]string, len(dims))
 	for i, d := range dims {
 		parts[i] = dimValue(r, d, loc)
 	}
-	return strings.Join(parts, "|")
+	return parts
+}
+
+// Group is a bucket that keeps the value of each dimension apart. Row.Key joins
+// them with "|", which a project path may hold itself: there two buckets can
+// share one key, and no reader can split it again.
+type Group struct {
+	Values []string // one per dimension, in the order asked for
+	Row
+}
+
+// GroupBy is Aggregate with the dimension values kept apart, ordered by them.
+func GroupBy(recs []model.PricedRecord, dims []Dimension, loc *time.Location) []Group {
+	byValues := map[string]*Group{}
+	for i := range recs {
+		values := valuesFor(&recs[i], dims, loc)
+		id := strings.Join(values, "\x00") // no path, id or model name holds a NUL
+		g := byValues[id]
+		if g == nil {
+			g = &Group{Values: values, Row: Row{Key: strings.Join(values, "|")}}
+			byValues[id] = g
+		}
+		g.add(&recs[i])
+	}
+	out := make([]Group, 0, len(byValues))
+	for _, g := range byValues {
+		g.stampBounds(loc)
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return slices.Compare(out[i].Values, out[j].Values) < 0 })
+	return out
+}
+
+// SortGroups orders groups in place as SortRows orders rows. Groups with the
+// same metric are ordered by their values, so the order is always the same.
+func SortGroups(groups []Group, by string) error {
+	before, err := sortsBefore(by)
+	if err != nil {
+		return err
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		a, b := &groups[i], &groups[j]
+		if before != nil {
+			if before(&a.Row, &b.Row) {
+				return true
+			}
+			if before(&b.Row, &a.Row) {
+				return false
+			}
+		}
+		return slices.Compare(a.Values, b.Values) < 0
+	})
+	return nil
 }
 
 func dimValue(r *model.PricedRecord, d Dimension, loc *time.Location) string {
@@ -382,38 +448,53 @@ const SortValues = "key|time|cost|prompt|output|thoughts|cached|tokens|records"
 // DenseTimeRows series: its filler rows have no record and would sink to
 // the end (see SortConflictsWithDense).
 func SortRows(rows []Row, by string) error {
+	before, err := sortsBefore(by)
+	if err != nil {
+		return err
+	}
+	if before == nil {
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
+		return nil
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := &rows[i], &rows[j]
+		if by == "time" && !before(a, b) && !before(b, a) {
+			return a.Key < b.Key
+		}
+		return before(a, b)
+	})
+	return nil
+}
+
+// sortsBefore returns the "comes first" test of a sort, nil for the key order.
+func sortsBefore(by string) (func(a, b *Row) bool, error) {
 	switch by {
 	case "", "key":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
+		return nil, nil
 	case "time":
-		sort.SliceStable(rows, func(i, j int) bool {
-			a, b := rows[i].first, rows[j].first
-			switch {
-			case a.IsZero() != b.IsZero():
-				return b.IsZero()
-			case !a.Equal(b):
-				return a.Before(b)
+		return func(a, b *Row) bool {
+			if a.first.IsZero() || b.first.IsZero() {
+				return !a.first.IsZero() // a row without a timestamp comes last
 			}
-			return rows[i].Key < rows[j].Key
-		})
+			return a.first.Before(b.first)
+		}, nil
 	case "cost":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].CostUSD > rows[j].CostUSD })
+		return func(a, b *Row) bool { return a.CostUSD > b.CostUSD }, nil
 	case "prompt":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].PromptTokens > rows[j].PromptTokens })
+		return func(a, b *Row) bool { return a.PromptTokens > b.PromptTokens }, nil
 	case "output":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].OutputTokens > rows[j].OutputTokens })
+		return func(a, b *Row) bool { return a.OutputTokens > b.OutputTokens }, nil
 	case "thoughts":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].ThoughtsTokens > rows[j].ThoughtsTokens })
+		return func(a, b *Row) bool { return a.ThoughtsTokens > b.ThoughtsTokens }, nil
 	case "cached":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].CachedTokens > rows[j].CachedTokens })
+		return func(a, b *Row) bool { return a.CachedTokens > b.CachedTokens }, nil
 	case "tokens":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].TotalTokens > rows[j].TotalTokens })
+		return func(a, b *Row) bool { return a.TotalTokens > b.TotalTokens }, nil
 	case "records":
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Records > rows[j].Records })
+		return func(a, b *Row) bool { return a.Records > b.Records }, nil
 	default:
-		return fmt.Errorf("unknown --sort %q (want %s)", by, SortValues)
+		return nil, fmt.Errorf("unknown --sort %q (want %s)", by, SortValues)
 	}
-	return nil
 }
 
 // SortConflictsWithDense reports the one sort that a dense time series
