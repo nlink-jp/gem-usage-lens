@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -24,6 +23,7 @@ import (
 	"github.com/nlink-jp/gem-usage-lens/core/model"
 	"github.com/nlink-jp/gem-usage-lens/core/platform"
 	"github.com/nlink-jp/gem-usage-lens/core/pricing"
+	"github.com/nlink-jp/gem-usage-lens/core/query"
 	"github.com/nlink-jp/gem-usage-lens/core/store"
 )
 
@@ -137,88 +137,6 @@ func deref(s *string) string {
 // pricingTable returns the built-in table with the user's overrides applied.
 func pricingTable(cfg *config.Config) pricing.Table {
 	return cfg.PricingTable(pricing.Default())
-}
-
-// resolveTZ maps a --tz value to a location: "" / "local" → the machine's
-// local time, "utc" → UTC, otherwise an IANA name. Day boundaries, "today"
-// and "month" are computed in this zone; stored timestamps stay absolute.
-func resolveTZ(s string) (*time.Location, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "local":
-		return time.Local, nil
-	case "utc":
-		return time.UTC, nil
-	default:
-		loc, err := time.LoadLocation(strings.TrimSpace(s))
-		if err != nil {
-			return nil, fmt.Errorf("bad --tz %q (want local | utc | an IANA name like Asia/Tokyo)", s)
-		}
-		return loc, nil
-	}
-}
-
-// maxRelativeDays bounds "Nd" at a century: far past any record, and small
-// enough that the calendar arithmetic cannot overflow.
-const maxRelativeDays = 36500
-
-// parseSince interprets a date (YYYY-MM-DD), a datetime, RFC3339, a relative
-// "Nd", "today", or "month" (the 1st of the current month, 00:00), in loc.
-// Empty means unbounded (0). `now` is injected for tests.
-func parseSince(s string, loc *time.Location, now time.Time) (int64, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0, nil
-	}
-	n := now.In(loc)
-	switch {
-	case s == "today":
-		y, m, d := n.Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, loc).Unix(), nil
-	case s == "month":
-		return time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, loc).Unix(), nil
-	case strings.HasSuffix(s, "d"):
-		k, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
-		if err != nil {
-			return 0, fmt.Errorf("bad relative range %q (want e.g. 7d)", s)
-		}
-		// "-5d" would count forward, into days that have no records yet.
-		if k < 0 || k > maxRelativeDays {
-			return 0, fmt.Errorf("bad relative range %q (want 0d to %dd, counted back from now)", s, maxRelativeDays)
-		}
-		return n.AddDate(0, 0, -k).Unix(), nil
-	default:
-		if t, err := time.Parse(time.RFC3339, s); err == nil {
-			return t.Unix(), nil
-		}
-		for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
-			if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-				return t.Unix(), nil
-			}
-		}
-		t, err := time.ParseInLocation("2006-01-02", s, loc)
-		if err != nil {
-			return 0, fmt.Errorf("bad --since %q (want YYYY-MM-DD[THH:MM[:SS]] | RFC3339 | Nd | today | month)", s)
-		}
-		return t.Unix(), nil
-	}
-}
-
-// parseUntil is like parseSince but for the end of a range: a bare date,
-// "today" and "month" run to their last second in loc; a datetime is exact.
-func parseUntil(s string, loc *time.Location, now time.Time) (int64, error) {
-	s = strings.TrimSpace(s)
-	switch n := now.In(loc); s {
-	case "":
-		return 0, nil
-	case "today":
-		s = n.Format("2006-01-02")
-	case "month":
-		return time.Date(n.Year(), n.Month()+1, 1, 0, 0, 0, 0, loc).Add(-time.Second).Unix(), nil
-	}
-	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
-		return t.AddDate(0, 0, 1).Add(-time.Second).Unix(), nil
-	}
-	return parseSince(s, loc, now)
 }
 
 // --- ingest ---
@@ -389,16 +307,12 @@ func runReport(args []string) error {
 	if err != nil {
 		return err
 	}
-	loc, err := resolveTZ(*tz)
+	loc, err := query.ParseTZ(*tz)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	sinceU, err := parseSince(*since, loc, now)
-	if err != nil {
-		return err
-	}
-	untilU, err := parseUntil(*until, loc, now)
+	rng, err := query.ParseRange(*since, *until, loc, now)
 	if err != nil {
 		return err
 	}
@@ -409,38 +323,24 @@ func runReport(args []string) error {
 	}
 	defer st.Close()
 
-	// load applies the scope too, so both periods of --compare count the same
-	// calls (design §2.7); out is what the scope left out.
-	load := func(sinceU, untilU int64) (in, out []model.PricedRecord, err error) {
-		recs, err := st.Query(store.Filter{Since: sinceU, Until: untilU, Source: model.Source(*source)})
-		if err != nil {
-			return nil, nil, err
-		}
-		in, out = aggregate.Partition(applyFilters(recs, *modelFilter, *projectFilter), scope)
-		return in, out, nil
-	}
-
-	recs, excluded, err := load(sinceU, untilU)
+	// The scope is part of the filter, so both periods of --compare count the
+	// same calls (design §2.7).
+	filter := query.Filter{Source: model.Source(*source), Model: *modelFilter, Project: *projectFilter, Scope: scope}
+	sel, err := query.Load(st, rng, filter)
 	if err != nil {
 		return err
 	}
 
 	switch {
 	case *compare:
-		if sinceU == 0 {
+		if rng.Since == 0 {
 			return fmt.Errorf("--compare requires --since")
 		}
-		end := untilU
-		if end == 0 {
-			end = now.Unix()
-		}
-		// Both ends are included, so the previous period stops one second
-		// before this one starts, and neither end reaches 0 ("unbounded").
-		prev, prevExcluded, err := load(max(sinceU-(end-sinceU)-1, 1), max(sinceU-1, 1))
+		prev, err := query.Load(st, rng.Previous(now), filter)
 		if err != nil {
 			return err
 		}
-		cmp := buildComparison(recs, prev, excluded, prevExcluded)
+		cmp := query.Comparison{Current: query.Sum(sel), Previous: query.Sum(prev)}
 		if *asJSON {
 			return printJSON(cmp)
 		}
@@ -448,7 +348,7 @@ func runReport(args []string) error {
 		return nil
 
 	case *summary:
-		s := aggregate.Summarize(recs, excluded, loc)
+		s := aggregate.Summarize(sel.In, sel.Out, loc)
 		if *asJSON {
 			return printJSON(s)
 		}
@@ -460,7 +360,7 @@ func runReport(args []string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := aggregate.Aggregate(recs, dims, loc)
+	rows, err := aggregate.Aggregate(sel.In, dims, loc)
 	if err != nil {
 		return err
 	}
@@ -468,13 +368,13 @@ func runReport(args []string) error {
 		if len(dims) != 1 || !aggregate.IsTimeDimension(dims[0]) {
 			return fmt.Errorf("--dense requires a single time group-by (hour|day|week|month)")
 		}
-		start := time.Unix(sinceU, 0).UTC()
-		if sinceU == 0 {
-			start = earliestTimestamp(recs)
+		start := time.Unix(rng.Since, 0).UTC()
+		if rng.Since == 0 {
+			start = earliestTimestamp(sel.In)
 		}
 		end := now.UTC()
-		if untilU != 0 {
-			end = time.Unix(untilU, 0).UTC()
+		if rng.Until != 0 {
+			end = time.Unix(rng.Until, 0).UTC()
 		}
 		if !start.IsZero() {
 			rows = aggregate.DenseTimeRows(rows, dims[0], start, end, loc)
@@ -492,7 +392,7 @@ func runReport(args []string) error {
 		return printJSON(rows)
 	}
 	printReport(os.Stdout, rows, false, scope != aggregate.ScopeVertex)
-	printExcluded(os.Stdout, aggregate.Excluded(excluded), scope, true)
+	printExcluded(os.Stdout, aggregate.Excluded(sel.Out), scope, true)
 	return nil
 }
 
@@ -540,24 +440,6 @@ func earliestTimestamp(recs []model.PricedRecord) time.Time {
 	return earliest.UTC()
 }
 
-// applyFilters narrows records by model (substring) and project (substring).
-func applyFilters(recs []model.PricedRecord, mdl, project string) []model.PricedRecord {
-	if mdl == "" && project == "" {
-		return recs
-	}
-	out := make([]model.PricedRecord, 0, len(recs))
-	for _, r := range recs {
-		if mdl != "" && !strings.Contains(r.Model, mdl) {
-			continue
-		}
-		if project != "" && !strings.Contains(r.Project, project) {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
 func printSummary(w io.Writer, s aggregate.Summary, scope aggregate.Scope) {
 	period := "(no dated records)"
 	if s.FirstDay != "" {
@@ -601,42 +483,7 @@ func formatUnpriced(models map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// periodTotals is the cross-record sum used by --compare.
-type periodTotals struct {
-	Records        int     `json:"records"`
-	PromptTokens   int64   `json:"prompt_tokens"`
-	OutputTokens   int64   `json:"output_tokens"`
-	ThoughtsTokens int64   `json:"thoughts_tokens"`
-	CachedTokens   int64   `json:"cached_tokens"`
-	CostUSD        float64 `json:"cost_usd"`
-	// Excluded is what the scope left out of the period, per kind; {} when
-	// nothing was (design §5 item 2).
-	Excluded map[string]aggregate.KindCount `json:"excluded"`
-}
-
-func totalsOf(recs, out []model.PricedRecord) periodTotals {
-	t := periodTotals{Excluded: aggregate.Excluded(out)}
-	for _, r := range recs {
-		t.Records++
-		t.PromptTokens += r.Usage.Prompt
-		t.OutputTokens += r.Usage.Output
-		t.ThoughtsTokens += r.Usage.Thoughts
-		t.CachedTokens += r.Usage.Cached
-		t.CostUSD += r.Cost.ListPriceUSD
-	}
-	return t
-}
-
-type comparison struct {
-	Current  periodTotals `json:"current"`
-	Previous periodTotals `json:"previous"`
-}
-
-func buildComparison(cur, prev, curOut, prevOut []model.PricedRecord) comparison {
-	return comparison{Current: totalsOf(cur, curOut), Previous: totalsOf(prev, prevOut)}
-}
-
-func printComparison(w io.Writer, cmp comparison, scope aggregate.Scope) {
+func printComparison(w io.Writer, cmp query.Comparison, scope aggregate.Scope) {
 	c, p := cmp.Current, cmp.Previous
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "METRIC\tCURRENT\tPREVIOUS\tDELTA\tDELTA%")
@@ -777,7 +624,7 @@ func runSessions(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	loc, err := resolveTZ(*tz)
+	loc, err := query.ParseTZ(*tz)
 	if err != nil {
 		return err
 	}

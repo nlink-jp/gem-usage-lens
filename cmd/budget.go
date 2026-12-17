@@ -9,7 +9,7 @@ import (
 
 	"github.com/nlink-jp/gem-usage-lens/core/aggregate"
 	"github.com/nlink-jp/gem-usage-lens/core/budget"
-	"github.com/nlink-jp/gem-usage-lens/core/store"
+	"github.com/nlink-jp/gem-usage-lens/core/query"
 )
 
 // runBudget resolves the calendar-month budget: limits from flags > config
@@ -27,7 +27,7 @@ func runBudget(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	loc, err := resolveTZ(*tz)
+	loc, err := query.ParseTZ(*tz)
 	if err != nil {
 		return err
 	}
@@ -52,29 +52,15 @@ func runBudget(args []string) error {
 		return fmt.Errorf("--warn (%g) must not exceed --critical (%g)", lim.WarnPercent, lim.CriticalPercent)
 	}
 
-	now := time.Now()
-	w := budget.MonthWindow(now, loc)
-
 	st, _, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	all, err := st.Query(store.Filter{Since: w.Start.Unix(), Until: w.End.Unix() - 1})
+	status, err := query.Budget(st, lim, loc, time.Now())
 	if err != nil {
 		return err
 	}
-	// The budget watches the Vertex bill, so it always counts the Vertex scope
-	// (design §2.7): there is no budget over calls Vertex does not bill.
-	recs, out := aggregate.Partition(all, aggregate.ScopeVertex)
-	partial := 0
-	for i := range recs {
-		if recs[i].Partial {
-			partial++
-		}
-	}
-	status := budget.Build(lim, budget.Consume(recs), w, now, partial)
-	status.Excluded = aggregate.Excluded(out)
 	if *asJSON {
 		return printJSON(status)
 	}

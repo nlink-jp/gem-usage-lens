@@ -40,40 +40,6 @@ func TestUnknownCommandExits2(t *testing.T) {
 	}
 }
 
-func TestParseSinceForms(t *testing.T) {
-	tokyo, _ := time.LoadLocation("Asia/Tokyo")
-	now := time.Date(2026, 9, 15, 12, 0, 0, 0, tokyo)
-	cases := map[string]time.Time{
-		"":                     {},
-		"today":                time.Date(2026, 9, 15, 0, 0, 0, 0, tokyo),
-		"month":                time.Date(2026, 9, 1, 0, 0, 0, 0, tokyo),
-		"7d":                   now.AddDate(0, 0, -7),
-		"2026-09-10":           time.Date(2026, 9, 10, 0, 0, 0, 0, tokyo),
-		"2026-09-10T09:30":     time.Date(2026, 9, 10, 9, 30, 0, 0, tokyo),
-		"2026-09-10T00:00:00Z": time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC),
-	}
-	for in, want := range cases {
-		got, err := parseSince(in, tokyo, now)
-		if err != nil {
-			t.Fatalf("%q: %v", in, err)
-		}
-		if want.IsZero() && got != 0 {
-			t.Fatalf("%q: want 0 got %d", in, got)
-		}
-		if !want.IsZero() && got != want.Unix() {
-			t.Fatalf("%q: got %v want %v", in, time.Unix(got, 0).In(tokyo), want)
-		}
-	}
-	if _, err := parseSince("yesterday", tokyo, now); err == nil {
-		t.Fatal("bad form must error")
-	}
-	// A bare --until date is inclusive.
-	u, _ := parseUntil("2026-09-10", tokyo, now)
-	if u != time.Date(2026, 9, 10, 23, 59, 59, 0, tokyo).Unix() {
-		t.Fatalf("until: %v", time.Unix(u, 0).In(tokyo))
-	}
-}
-
 func TestResolveRootsPrecedence(t *testing.T) {
 	gemDef := platform.DefaultRoot{Path: "/default/gem"}
 	nagDef := platform.DefaultRoot{Path: "/default/nagent"}
