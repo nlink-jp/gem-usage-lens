@@ -19,6 +19,12 @@ const perMillion = 1_000_000.0
 //	output          = (Output + Thoughts) × OutputPerMTok   — thinking bills as output
 //	grounding       = GroundingPerReq once, when the call was a web_search
 //
+// A web_search call's tool prompt is free: that call enables Google Search
+// alone, so its tool prompt is what grounding fed back, and the pricing page's
+// grounding table says "Input tokens provided by Grounding with Google Search
+// … are not charged". A web_fetch call's (URL context) bills at the input
+// price. Every web_search record read so far carried a tool prompt of 0.
+//
 // The subtotal is scaled by NonGlobalMultiplier when the session billed
 // against a regional endpoint. Cached is a share of Prompt, so subtracting it
 // is what keeps a cache hit from being charged twice; a Cached larger than
@@ -33,10 +39,11 @@ func Compute(u model.Usage, r pricing.Rates, source model.Source, location strin
 	}
 	subtotal := perTok(uncached, r.InputPerMTok) +
 		perTok(u.Cached, r.InputPerMTok*r.CacheReadMultiplier) +
-		perTok(u.ToolPrompt, r.InputPerMTok) +
 		perTok(u.Output+u.Thoughts, r.OutputPerMTok)
 	if source == model.SourceWebSearch {
 		subtotal += r.GroundingPerReq
+	} else {
+		subtotal += perTok(u.ToolPrompt, r.InputPerMTok)
 	}
 	if !model.IsGlobal(location) {
 		subtotal *= r.NonGlobalMultiplier

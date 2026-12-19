@@ -86,7 +86,9 @@ web_search            5        257       0         2968    1947      5172      $
 - **CACHED** is the share of PROMPT served from cache — not an addition.
 - **THOUGHTS** are thinking tokens; they bill at the output price.
 - **TOOL** is `toolUsePromptTokenCount`: the results of built-in tools (search
-  grounding, URL context) fed back to the model as input, billed as input.
+  grounding, URL context) fed back to the model as input. URL context's
+  (`web_fetch`) bill as input; what Google Search grounding fed back
+  (`web_search`) is not charged, by the pricing page.
   gem-agent writes it as `tool_prompt` since v0.62.0; a transcript written
   before that omits the key, and `gem-usage-lens` derives it as the remainder
   of `total` (shown as `TOOL-DERIVED` by `verify`).
@@ -199,7 +201,8 @@ the official pricing page and stamped with the date they were verified
 
 ```
 (prompt − cached) × input  +  cached × input × 0.1  +  tool prompt × input  +  (output + thoughts) × output
-+ $0.014 when the call is a web_search (Grounding with Google Search, $14 / 1,000 Grounding Queries)
++ $0.014 when the call is a web_search (Grounding with Google Search, $14 / 1,000 Grounding Queries),
+  whose tool prompt is free ("Input tokens provided by Grounding with Google Search … are not charged")
 × 1.1 when the session's location is not "global"
 ```
 

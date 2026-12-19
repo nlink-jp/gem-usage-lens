@@ -82,7 +82,9 @@ web_search            5        257       0         2968    1947      5172      $
 - **CACHED** は PROMPT のうちキャッシュから供給された分（内数。加算ではない）。
 - **THOUGHTS** は思考トークン。出力単価で課金されます。
 - **TOOL** は `toolUsePromptTokenCount`: 組み込みツール（検索グラウンディング・URL
-  context）の結果がモデルへ入力として戻された分で、入力単価で課金されます。gem-agent は
+  context）の結果がモデルへ入力として戻された分です。URL context（`web_fetch`）の分は
+  入力単価で課金され、Google 検索グラウンディング（`web_search`）が戻した分は料金ページの
+  記載どおり課金されません。gem-agent は
   v0.62.0 から `tool_prompt` として書きます。それ以前の transcript にはキーが無いので、
   `gem-usage-lens` が `total` の残差として導出します（`verify` では `TOOL-DERIVED`）。
 - **TOTAL** は prompt + output + thoughts + tool prompt = 課金対象トークン数。
@@ -189,7 +191,8 @@ Vertex AI の **global** エンドポイントにおける USD / 100 万トー�
 
 ```
 (prompt − cached) × input  +  cached × input × 0.1  +  tool prompt × input  +  (output + thoughts) × output
-+ $0.014（web_search の場合。Google 検索グラウンディング $14 / 1,000 クエリ）
++ $0.014（web_search の場合。Google 検索グラウンディング $14 / 1,000 クエリ。
+  この呼び出しの tool prompt は無料 — 「グラウンディングが渡した入力トークンは課金しない」）
 × 1.1（セッションの location が "global" 以外の場合）
 ```
 

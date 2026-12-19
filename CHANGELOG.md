@@ -31,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   renamed), 4 Carbon and 4 Argon — separate allowlisted model ids, outside the
   promotion.
 
+### Fixed
+
+- **What Google Search grounding fed back is no longer billed.** A
+  `web_search` call's tool prompt (`toolUsePromptTokenCount`) was priced at the
+  input price, but the pricing page's grounding table says "Input tokens
+  provided by Grounding with Google Search … are not charged". It is now free;
+  the $14 per 1,000 Grounding Queries charge is unchanged, and URL context's
+  tool prompt (`web_fetch`) still bills as input. Every `web_search` record
+  read here so far carried a tool prompt of 0, so no stored cost changes.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

@@ -45,6 +45,11 @@ func TestComputeRules(t *testing.T) {
 	if got := Compute(model.Usage{Prompt: 1000, ToolPrompt: 1_000_000, Total: 1_001_000}, r, model.SourceWebFetch, "global"); !near(got, 0.75+1000*0.75/1e6) {
 		t.Fatalf("tool prompt: %v", got)
 	}
+	// What Google Search grounding fed back is not charged: a web_search
+	// call's tool prompt adds nothing beyond the grounding charge.
+	if got := Compute(model.Usage{Prompt: 47, Output: 617, ToolPrompt: 1_000_000, Total: 1_000_664}, r, model.SourceWebSearch, "global"); !near(got, base+0.014) {
+		t.Fatalf("grounding tool prompt must be free: %v vs base %v", got, base)
+	}
 	// Region: a non-global session bills 1.1× the whole amount; "" counts as global.
 	if got := Compute(model.Usage{Prompt: 1_000_000, Total: 1_000_000}, r, model.SourceMain, "us-central1"); !near(got, 0.825) {
 		t.Fatalf("non-global: %v", got)

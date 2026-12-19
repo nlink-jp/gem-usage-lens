@@ -67,7 +67,11 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   as input. v0.1.0 flagged such records as checksum failures. Since v0.1.1
   `Usage.WithDerivedToolPrompt` fills it from the remainder — exact, because
   it is the only unwritten bucket — at parse time and on every store read
-  (`Query`, `Reprice`), billed at the input price. A `tool_prompt` field in a
+  (`Query`, `Reprice`), billed at the input price — except on a `web_search`
+  call, which enables Google Search alone: "Input tokens provided by Grounding
+  with Google Search … are not charged" (pricing page), so `cost.Compute`
+  prices its tool prompt at $0 (every such record read to 2026-12-19 had 0).
+  A `tool_prompt` field in a
   future transcript is read as written. A total *below* the buckets stays a
   mismatch. Store column `tool_prompt_tokens` was added via `addedColumns`;
   `reprice` persists the derived value and the restored checksum verdict.
