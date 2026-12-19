@@ -45,7 +45,7 @@ func MonthWindow(now time.Time, loc *time.Location) Window {
 // Consumption is what the records inside the window spent.
 type Consumption struct {
 	USD    float64
-	Tokens int64 // the billed count: prompt + output + thoughts
+	Tokens int64 // the total Vertex counts: prompt + output + thoughts + tool prompt
 }
 
 // Consume sums the records. The caller has already restricted them to the

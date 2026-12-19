@@ -72,10 +72,11 @@ gem-usage-lens budget --limit-usd 100
 
 ```
 $ gem-usage-lens report --since 30d --group-by source
-KEY                   RECORDS  PROMPT    CACHED    OUTPUT  THOUGHTS  TOTAL     COST(USD)
-main*                 924      93013003  75522739  331618  116003    93460624  $20.4605
-risk                  102      117221    0         3151    15199     135571    $0.1567
-web_search            5        257       0         2968    1947      5172      $0.1936
+KEY                   RECORDS  PROMPT    CACHED    OUTPUT  THOUGHTS  TOOL   TOTAL     COST(USD)
+main*                 924      93013003  75522739  331618  116003    0      93460624  $20.4605
+risk                  102      117221    0         3151    15199     0      135571    $0.1567
+web_fetch             3        1210      0         1820    0         9541   12571     $0.0149
+web_search            5        257       0         2968    1947      0      5172      $0.1936
 ...
 ```
 
@@ -87,7 +88,8 @@ web_search            5        257       0         2968    1947      5172      $
   記載どおり課金されません。gem-agent は
   v0.62.0 から `tool_prompt` として書きます。それ以前の transcript にはキーが無いので、
   `gem-usage-lens` が `total` の残差として導出します（`verify` では `TOOL-DERIVED`）。
-- **TOTAL** は prompt + output + thoughts + tool prompt = 課金対象トークン数。
+- **TOTAL** は prompt + output + thoughts + tool prompt = Vertex が数える合計で、トークンの
+  予算が測る数です（グラウンディングが戻した tool prompt は課金されませんが数えます）。
 - `*` は gem-agent ADR-0057（2026-08-30）以前の transcript 由来のレコードを含む行。
   当時のファイルは risk / compaction の消費を記録していないので、その合計は下限値です。
 - `intake` は nagent の取り込み時の評価です。worker の子が、発見したタスクを取り込む前に

@@ -192,7 +192,7 @@ func runIngest(args []string) error {
 		fmt.Printf("  skipped:       %d legacy side-call record(s) with no model to price\n", res.Skipped)
 	}
 	if res.ToolPromptDerived > 0 {
-		fmt.Printf("  tool prompt:   %d record(s) carried tool-result tokens only inside total; derived and billed as input\n", res.ToolPromptDerived)
+		fmt.Printf("  tool prompt:   %d record(s) carried tool-result tokens only inside total; derived as input (priced as input; free on web_search, whose grounding input is not charged)\n", res.ToolPromptDerived)
 	}
 	if res.ChecksumMismatches > 0 {
 		fmt.Printf("  checksum:      %d record(s) where prompt+output+thoughts+tool_prompt != total (see `verify`)\n", res.ChecksumMismatches)
@@ -907,7 +907,7 @@ func runVerify(args []string) error {
 	tw.Flush()
 	fmt.Println("\nLEGACY = main-loop records written before gem-agent ADR-0057 (source/model filled from the header; risk/compaction spend was never recorded).")
 	fmt.Println("SIDE = legacy side-call records taken as a lower bound; SKIPPED = legacy side-calls with no model to price.")
-	fmt.Println("TOOL-DERIVED = records whose tool-result tokens (toolUsePromptTokenCount: search grounding, URL context) were present only inside total; the remainder is billed as input.")
+	fmt.Println("TOOL-DERIVED = records whose tool-result tokens (toolUsePromptTokenCount: search grounding, URL context) were present only inside total; the remainder is priced as input (free on web_search: grounding input is not charged).")
 	fmt.Println("KIND-UNKNOWN = records whose backend kind could not be resolved; they are priced as Vertex (counting too much is the safe side for a budget).")
 	fmt.Println("LOC-ASSUMED = Vertex records whose region the transcript did not say (nagent records only main's); priced as global. Not a failure.")
 	fmt.Println("CHECKSUM-NG = records where prompt + output + thoughts + tool prompt != total; any non-zero count means this build misreads the transcript.")

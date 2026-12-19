@@ -76,23 +76,26 @@ month). `--until` takes the same forms and is included: a bare date, `today` and
 
 ```
 $ gem-usage-lens report --since 30d --group-by source
-KEY                   RECORDS  PROMPT    CACHED    OUTPUT  THOUGHTS  TOTAL     COST(USD)
-main*                 924      93013003  75522739  331618  116003    93460624  $20.4605
-risk                  102      117221    0         3151    15199     135571    $0.1567
-web_search            5        257       0         2968    1947      5172      $0.1936
+KEY                   RECORDS  PROMPT    CACHED    OUTPUT  THOUGHTS  TOOL   TOTAL     COST(USD)
+main*                 924      93013003  75522739  331618  116003    0      93460624  $20.4605
+risk                  102      117221    0         3151    15199     0      135571    $0.1567
+web_fetch             3        1210      0         1820    0         9541   12571     $0.0149
+web_search            5        257       0         2968    1947      0      5172      $0.1936
 ...
 ```
 
 - **CACHED** is the share of PROMPT served from cache — not an addition.
 - **THOUGHTS** are thinking tokens; they bill at the output price.
 - **TOOL** is `toolUsePromptTokenCount`: the results of built-in tools (search
-  grounding, URL context) fed back to the model as input. URL context's
-  (`web_fetch`) bill as input; what Google Search grounding fed back
+  grounding, URL context) fed back to the model as input. URL context's tool
+  prompt (`web_fetch`) bills as input; what Google Search grounding fed back
   (`web_search`) is not charged, by the pricing page.
   gem-agent writes it as `tool_prompt` since v0.62.0; a transcript written
   before that omits the key, and `gem-usage-lens` derives it as the remainder
   of `total` (shown as `TOOL-DERIVED` by `verify`).
-- **TOTAL** is prompt + output + thoughts + tool prompt, the billed count.
+- **TOTAL** is prompt + output + thoughts + tool prompt, the total Vertex counts
+  and the count a token budget measures (grounding's tool prompt is counted
+  though not charged).
 - A `*` marks buckets containing records from transcripts written before
   gem-agent ADR-0057 (2026-08-30). Those files never recorded risk and
   compaction spend, so their totals are a lower bound.

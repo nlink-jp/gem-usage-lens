@@ -63,7 +63,8 @@ type Usage struct {
 	Cached   int64
 	// ToolPrompt is the API's toolUsePromptTokenCount: the results of built-in
 	// tool executions (Google Search grounding, URL context) fed back to the
-	// model as input. Billed as input, never cached. gem-agent writes it as
+	// model as input. Priced as input and never cached — except on a
+	// web_search call, where it is what grounding fed back, which is free. gem-agent writes it as
 	// `tool_prompt` since ADR-0066 (v0.62.0); a transcript written before
 	// that omits the key, and since the API defines total as
 	// prompt + candidates + tool_use_prompt + thoughts, the remainder over
@@ -101,7 +102,8 @@ func (u Usage) WithDerivedToolPrompt() Usage {
 }
 
 // BilledTokens is the count a budget or a quota measures: everything the API
-// charged for. Total when present, else the sum of the buckets. Cached is a
+// counted in total — a web_search call's grounding tool prompt included,
+// though it is not charged. Total when present, else the sum of the buckets. Cached is a
 // share of Prompt and is not added again.
 func (u Usage) BilledTokens() int64 {
 	if u.Total > 0 {

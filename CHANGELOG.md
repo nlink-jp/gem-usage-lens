@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the $14 per 1,000 Grounding Queries charge is unchanged, and URL context's
   tool prompt (`web_fetch`) still bills as input. Every `web_search` record
   read here so far carried a tool prompt of 0, so no stored cost changes.
+  `ingest`, `verify` and the README say so where they said a tool prompt
+  bills as input.
+- `budget --limit-tokens` (and the MCP `get_budget` `limit_tokens`) described
+  the limit as prompt + output + thoughts; it has always measured the total
+  Vertex counts, the tool prompt included. The help and README now say so.
+- The README's `report` example lacked the TOOL column the command prints.
 
 ## [0.4.0] - 2026-12-17
 

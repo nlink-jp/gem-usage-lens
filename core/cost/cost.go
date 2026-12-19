@@ -15,7 +15,7 @@ const perMillion = 1_000_000.0
 //
 //	uncached prompt = (Prompt − Cached)  × InputPerMTok
 //	cached prompt   = Cached             × InputPerMTok × CacheReadMultiplier
-//	tool prompt     = ToolPrompt         × InputPerMTok   — tool results fed back as input
+//	tool prompt     = ToolPrompt         × InputPerMTok   — tool results fed back as input; 0 on a web_search
 //	output          = (Output + Thoughts) × OutputPerMTok   — thinking bills as output
 //	grounding       = GroundingPerReq once, when the call was a web_search
 //
@@ -23,7 +23,9 @@ const perMillion = 1_000_000.0
 // alone, so its tool prompt is what grounding fed back, and the pricing page's
 // grounding table says "Input tokens provided by Grounding with Google Search
 // … are not charged". A web_fetch call's (URL context) bills at the input
-// price. Every web_search record read so far carried a tool prompt of 0.
+// price. Every web_search record read so far carried a tool prompt of 0. The
+// sentence is the Gemini 3 / 4 grounding table's; a model priced only in the
+// user's config (a Gemini 2.x, say) gets the same rule.
 //
 // The subtotal is scaled by NonGlobalMultiplier when the session billed
 // against a regional endpoint. Cached is a share of Prompt, so subtracting it

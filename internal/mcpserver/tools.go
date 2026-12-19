@@ -465,7 +465,7 @@ func (s *service) addBudget(ms *mcptool.Server) error {
 			"It covers Vertex calls at list price and is not the bill. Without a limit it still answers what was used, with a hint on where a limit can come from.",
 		props{
 			"limit_usd":    limit("US dollars"),
-			"limit_tokens": limit("billed tokens (prompt, tool prompt, output and thoughts)"),
+			"limit_tokens": limit("tokens as Vertex counts them in total (prompt, tool prompt, output and thoughts)"),
 			"tz":           str("Timezone the month is measured in: local (default), utc, or an IANA name such as Asia/Tokyo."),
 		}), s.budget)
 }

@@ -117,8 +117,8 @@ type Row struct {
 	OutputTokens     int64   `json:"output_tokens"`
 	ThoughtsTokens   int64   `json:"thoughts_tokens"`
 	CachedTokens     int64   `json:"cached_tokens"`      // the share of prompt served from cache
-	ToolPromptTokens int64   `json:"tool_prompt_tokens"` // built-in tool results fed back as input (billed as input)
-	TotalTokens      int64   `json:"total_tokens"`       // prompt + output + thoughts + tool prompt (the billed count)
+	ToolPromptTokens int64   `json:"tool_prompt_tokens"` // built-in tool results fed back as input (priced as input; free on web_search)
+	TotalTokens      int64   `json:"total_tokens"`       // prompt + output + thoughts + tool prompt (the total Vertex counts)
 	CostUSD          float64 `json:"cost_usd"`
 	// PartialRecords counts records recovered from pre-ADR-0057 transcripts,
 	// whose files never recorded risk/compaction spend: a bucket with any is

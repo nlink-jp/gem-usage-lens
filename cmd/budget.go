@@ -18,7 +18,7 @@ import (
 func runBudget(args []string) error {
 	fs := flag.NewFlagSet("budget", flag.ExitOnError)
 	limitUSD := fs.Float64("limit-usd", -1, "monthly budget in USD (overrides config [budget] monthly_usd; 0 = unset)")
-	limitTokens := fs.Float64("limit-tokens", -1, "monthly budget in billed tokens (prompt+output+thoughts; 0 = unset)")
+	limitTokens := fs.Float64("limit-tokens", -1, "monthly budget in tokens as Vertex counts them in total (prompt+output+thoughts+tool prompt; 0 = unset)")
 	warn := fs.Float64("warn", -1, "warning threshold percent (default 80)")
 	critical := fs.Float64("critical", -1, "critical threshold percent (default 95)")
 	tz := fs.String("tz", "local", "timezone the month is measured in: local | utc | an IANA name")
