@@ -89,7 +89,7 @@ docs/{en,ja}/           RFP (canonical design; a dated record — its price figu
   `Rates`; the engine reads the record's model's values. `VerifiedOn` is the
   date the table was checked against the pricing page, and the table carries
   **no scheduled future prices** (the page lists 2027 prices for 3.8 / 3.7 /
-  3.6 Flash, and cache-write prices for 4 Hydrogen and 4 Neon from 2027-01-12
+  3.6 Flash, and cache-write prices for 4 Hydrogen, Helium and 4 Neon from 2027-01-12
   — re-check at the next sync, don't pre-write; the cache-write charge also
   needs a token bucket gem-agent does not record).
   **A sync records what the page did not print** as well as what it did: when a

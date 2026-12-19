@@ -53,7 +53,7 @@ func Flat(r Rates) []Period { return []Period{{Rates: r}} }
 // Standard modifiers, from the Vertex AI pricing page (see VerifiedOn).
 const (
 	cacheReadMult       = 0.10        // Gemini 3 rows: cached input is a tenth of input
-	gemini4CacheReadMul = 0.05        // Gemini 4 rows: $0.10 cached at $2 input, $0.075 at $1.50, $0.15 at $3 (and $0.20 at $4)
+	gemini4CacheReadMul = 0.05        // Gemini 4 table: $0.10 cached at $2 input, $0.075 at $1.50, $0.15 at $3 (and $0.20 at $4)
 	groundingPerReq     = 14.0 / 1000 // "$14 per 1,000 Grounding Queries" (Gemini 3 / 4 row; the $35 row is Gemini 2.x)
 	nonGlobalMultiplier = 1.10
 )
@@ -65,10 +65,10 @@ const (
 //
 // The table states only prices in force on VerifiedOn. The page also lists
 // prices scheduled for a later date (3.8 / 3.7 / 3.6 Flash from 2027-01-01;
-// cache-write prices for 4 Hydrogen and 4 Neon, $1.875 and $3.75 per 1M
-// tokens, "effective January 12, 2027" — a charge the engine has no dimension
-// for yet); those are not written ahead of time, because a scheduled change
-// can be cancelled. Once a sync confirms it happened, it is APPENDED as a
+// cache-write prices for 4 Hydrogen and Helium, $1.875, and 4 Neon, $3.75 per
+// 1M tokens, "effective January 12, 2027" — a charge the engine has no
+// dimension for yet); those are not written ahead of time, because a scheduled
+// change can be cancelled. Once a sync confirms it happened, it is APPENDED as a
 // period starting at midnight US Pacific Time on its date — written as a
 // literal RFC 3339 instant — never written over the old price, so `reprice`
 // corrects records made after the change and leaves earlier ones alone
@@ -85,7 +85,14 @@ const (
 // output row for Gemini 3 Flash Preview. Its $3.00 is carried forward; the
 // Priority ($5.40, 1.8×) and Batch ($1.50, 0.5×) rows read on 2026-11-19 both
 // derived from it.
-const VerifiedOn = "2026-12-01"
+//
+// Listed on VerifiedOn and deliberately not in the table: Gemini Titanium
+// ($6 / $30) — access is restricted to selected partners and its model id is
+// not published (the publisher-model lookup finds no gemini-titanium); and the
+// Cyber Permissive rows of 4 Neon, 4 Carbon and 4 Argon — separate model ids
+// on allowlisted access, outside the promotion. Such an id shows as unpriced
+// rather than being priced silently.
+const VerifiedOn = "2026-12-19"
 
 // StandardRates returns a Rates for the given base prices with the standard
 // modifiers. It is the starting point for a model defined purely in the
@@ -134,6 +141,9 @@ func Default() Table {
 	return Table{
 		"gemini-4-neon":     Flat(gemini4Rates(3.00, 15.00)),
 		"gemini-4-hydrogen": Flat(gemini4Rates(1.50, 7.50)),
+		// Gemini Helium is a row of the page's Gemini 4 table, though its id
+		// has no "4": the Gemini 4 cached ratio and footnotes apply.
+		"gemini-helium": Flat(gemini4Rates(1.50, 7.50)),
 		"gemini-4-carbon": {
 			{Rates: gemini4Rates(2.00, 10.00)}, // promotional, through 2026-11-30
 			{From: start("2026-12-01T00:00:00-08:00"), Rates: gemini4Rates(4.00, 20.00)},

@@ -27,6 +27,7 @@ func TestDefaultTableAgainstPricingPage(t *testing.T) {
 	want := map[string][]period{
 		"gemini-4-neon":          flat(3.00, 15.00, 0.15),
 		"gemini-4-hydrogen":      flat(1.50, 7.50, 0.075),
+		"gemini-helium":          flat(1.50, 7.50, 0.075),
 		"gemini-4-carbon":        promoThenList,
 		"gemini-4-argon":         promoThenList,
 		"gemini-3.8-flash":       flat(0.75, 3.75, 0.075),
@@ -247,6 +248,8 @@ func TestLookupStripsGooglePublisher(t *testing.T) {
 		"gemini-4-hydrogen-001",
 		"google/gemini-4-neon",
 		"gemini-4-neon@default",
+		"google/gemini-helium",
+		"gemini-helium@default",
 		"google/gemini-3.5-flash-001", // the snapshot suffix still applies
 		"google/gemini-3.5-flash@default",
 	} {
@@ -264,7 +267,10 @@ func TestLookupStripsGooglePublisher(t *testing.T) {
 		"google/",
 		"google/gemini-3.1-pro-preview",    // deliberately absent stays absent
 		"gemini-4-carbon-cyber-permissive", // a separate model id, not added: not Carbon's row by name
-		"gemini-4-neon-cyber",              // the page's own row, same prices as Neon, not added (CHANGELOG 2026-12-01)
+		"gemini-4-neon-cyber",              // the page's row of 2026-12-01, same prices as Neon, not added (CHANGELOG 0.3.1)
+		"gemini-4-neon-cyber-permissive",   // the same row as named on 2026-12-19, not added
+		"gemini-titanium",                  // listed at $6 / $30 but restricted, id unpublished: not added
+		"gemini-helium-lite",               // a different model, should one appear, is not Helium's price
 		"gemini-4-hydrogen-lite",           // a different model, should one appear, is not Hydrogen's price
 		"meta/gemini-4-hydrogen",
 	} {

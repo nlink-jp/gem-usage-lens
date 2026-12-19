@@ -212,7 +212,7 @@ modelled: gem-agent's usage records do not break input tokens down by modality.
 
 Cache storage charges (explicit caching) and batch / priority tiers are not
 modelled — gem-agent uses neither. Nor is a charge for writing to the cache:
-the pricing page lists one for Gemini 4 Hydrogen and Gemini 4 Neon from 2027-01-12, and
+the pricing page lists one for Gemini 4 Hydrogen, Gemini Helium and Gemini 4 Neon from 2027-01-12, and
 gem-agent's transcripts do not record cache-write tokens.
 
 Only calls that returned a response are counted: gem-agent writes a usage
