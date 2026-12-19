@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   table, though its id has no "4"), non-global at 1.1×, Grounding with Google
   Search at $14 per 1,000 Grounding Queries, no long-context tier. This is a
   list price, not a promotional one. Calls recorded before this update were
-  stored at $0; run `gem-usage-lens reprice` once to price them.
+  stored at $0; run `gem-usage-lens reprice` once to price them — with this
+  version: the GUI ingests with the CLI it bundles, and a `daemon` job runs
+  the binary it was installed from, so until both are updated they keep
+  storing Helium calls at $0 (and an older binary's reprice would undo the
+  correction).
   As for 4 Hydrogen, the page lists a **cache write** price for Helium ($1.875
   per 1M tokens) "effective January 12, 2027"; it is not in the table.
 
@@ -27,9 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its $3.00 is carried forward. Two kinds of row are listed and not added, and
   show as unpriced if they ever appear: **Gemini Titanium** ($6 / $30), whose
   access is restricted to selected partners and whose model id is not published;
-  and the **Cyber Permissive** rows of 4 Neon (the 2026-12-01 "Neon Cyber" row,
-  renamed), 4 Carbon and 4 Argon — separate allowlisted model ids, outside the
-  promotion.
+  and the **Cyber Permissive** rows of 4 Neon (the row read as "Neon Cyber" on
+  2026-12-01, now printed as "Gemini 4 Neon Cyber Permissive"), 4 Carbon and
+  4 Argon — separate allowlisted model ids, outside the promotion.
 
 ### Fixed
 

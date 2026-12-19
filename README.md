@@ -207,7 +207,8 @@ the official pricing page and stamped with the date they were verified
 ```
 
 The cached-input factor is per model: 0.1 for the Gemini 3 models, 0.05 for
-the Gemini 4 models (the `CACHE-READ` column of `models`).
+the Gemini 4 models — including Gemini Helium, a row of the pricing page's
+Gemini 4 table though its id has no "4" (the `CACHE-READ` column of `models`).
 
 Input is priced at the text / image / video rate. Gemini 3 Flash Preview and
 Gemini 3.1 Flash-Lite list a higher input price for audio, which is not
@@ -215,15 +216,16 @@ modelled: gem-agent's usage records do not break input tokens down by modality.
 
 Cache storage charges (explicit caching) and batch / priority tiers are not
 modelled — gem-agent uses neither. Nor is a charge for writing to the cache:
-the pricing page lists one for Gemini 4 Hydrogen, Gemini Helium and Gemini 4 Neon from 2027-01-12, and
-gem-agent's transcripts do not record cache-write tokens.
+the pricing page lists one for Gemini 4 Hydrogen, Gemini Helium and Gemini 4
+Neon from 2027-01-12, and gem-agent's transcripts do not record cache-write
+tokens.
 
 Only calls that returned a response are counted: gem-agent writes a usage
 record from the response it received. From 2026-11-13 the pricing page says a
-Gemini 4 completion longer than 32K tokens is charged for its retrievable
-tokens even if the request ends in a client or server timeout — such a charge
-appears on the invoice and not here. Grounding is billed per Grounding Query and
-one prompt may issue several; the lens charges once per `web_search` call, so
+Gemini 4 completion (Gemini Helium's too) longer than 32K tokens is charged for
+its retrievable tokens even if the request ends in a client or server timeout —
+such a charge appears on the invoice and not here. Grounding is billed per
+Grounding Query and one prompt may issue several; the lens charges once per `web_search` call, so
 that line is a lower bound. The 5,000 Grounding Queries per month at no charge
 (aggregated across Gemini 3 and Gemini 4 models) are not modelled either — the
 figure is the list price, not the invoice.

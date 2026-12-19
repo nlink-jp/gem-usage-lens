@@ -268,7 +268,7 @@ func TestLookupStripsGooglePublisher(t *testing.T) {
 		"google/gemini-3.1-pro-preview",    // deliberately absent stays absent
 		"gemini-4-carbon-cyber-permissive", // a separate model id, not added: not Carbon's row by name
 		"gemini-4-neon-cyber",              // the page's row of 2026-12-01, same prices as Neon, not added (CHANGELOG 0.3.1)
-		"gemini-4-neon-cyber-permissive",   // the same row as named on 2026-12-19, not added
+		"gemini-4-neon-cyber-permissive",   // the same row as printed on 2026-12-19, not added
 		"gemini-titanium",                  // listed at $6 / $30 but restricted, id unpublished: not added
 		"gemini-helium-lite",               // a different model, should one appear, is not Helium's price
 		"gemini-4-hydrogen-lite",           // a different model, should one appear, is not Hydrogen's price
